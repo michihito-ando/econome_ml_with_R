@@ -1,0 +1,1064 @@
+---
+title: "Rで学ぶ計量経済学と機械学習 10<br> <br> 機械学習１：線形回帰・ロジスティック回帰"
+author: "安藤道人（立教大学）　三田匡能 (株式会社 GA technologies)"
+subtitle: "First version: 2019-06-14<br>This version: `r Sys.Date()`"
+format:
+  html:
+    css: R_style.css
+    embed-resources: true   # 画像などの埋め込み
+    # theme: cosmo
+    highlight-style: haddock     # Rスクリプトのハイライト形式
+    # code-fold: true       # Rコードの折りたたみ表示を設定
+    toc: true
+    toc-depth: 3           # 見出しの表示とその深さを指定
+    number-sections: true  # 見出しごとに番号を振る
+    # df-print: paged       # head()の出力をnotebook的なものに（tibbleと相性良）
+    fig-format: png
+    link-external-newwindow: true  # 外部リンクを新しいタブで開く
+    # 「サイト内リンク」とみなすドメインを明示的に指定。
+    # 指定しない場合はブラウザの現在地(window.location.host)から自動判定されるが、
+    # file://で直接開いたときはhostが空文字になり、結果的に全リンクが「サイト内」と
+    # 誤判定されて新しいタブで開かなくなってしまう。それを避けるための設定。
+    link-external-filter: '^(?:http:|https:)\/\/michihito-ando\.github\.io'
+editor_options:
+  chunk_output_type: console
+---
+
+```{r include = FALSE}
+knitr::opts_chunk$set(fig.align = 'center', message = F, warning = F,
+                      fig.height = 2.5, fig.width = 3)
+# 日本語のグラフ文字が文字化け（□）しないよう、フォントの代替表示に対応したraggで描画する
+knitr::opts_chunk$set(dev = "ragg_png")
+set.seed(0)
+```
+
+# 人工知能と機械学習
+
+## 人工知能とは
+
+**人工知能**（artificial intelligence）とは、人間の知的なふるまいをプログラムで再現したもののことである。
+
+例えば「画像に何が写っているのかを識別する」というふるまいをコンピュータで実行するプログラムは人工知能といえる。
+
+人工知能を作るための方法はいくつかあり、機械学習が登場する前の**ルールベース**と呼ばれるアプローチでは、画像に何が写っているのかを推論する部分のプログラム（推論のルール）を人間が考えて作るものであった。
+
+ルールベースの人工知能は、医者など専門家の知的なふるまいをシステム化することを目的とした**エキスパートシステム**という試みとして1970~80年代に発展したものの、推論のルール（人工知能の中身）を人間が作るため、システムの開発・保守運用に多数のプログラマーを必要として莫大な人件費がかかるものであった。
+
+
+<center><img src="10_OLS_logistic.assets/1550738447133.png" width = 70%></center>
+
+
+
+## 機械学習とは
+
+他方で**機械学習**（machine learning）は人工知能のプログラムを人間が考えるのではなくデータから統計学的に推定させる（機械に学習させる）タイプのアプローチである。
+
+このアプローチは大量のデータと高い処理能力のコンピュータが必要になるが、人間の労働力は少なく済む。現在「人工知能」と呼ばれるものはほとんどが機械学習に基づくもので、これまでに触れてきた「線形回帰（回帰分析）」や近年ブームになっている「ディープラーニング」も機械学習の手法のひとつである。
+
+<center><img src="10_OLS_logistic.assets/1550738470234.png" width = 70%></center>
+
+
+## 学習の種類
+
+学習の種類は大別して次の３種類がある。
+
+1. **教師あり学習**（supervised learning）：予測（推論結果）の正解データ（教師データ）があるもの
+     - 回帰分析のように、入力データ（説明変数）$x$と出力データ（被説明変数）$y$の相関関係を学習する
+2. **教師なし学習**（unsupervised learning）：予測の正解データが与えられないもの
+     - 入力データの規則性から「同じ系統のもの」「異なる系統のもの」を分けるような推論を行う
+3. **強化学習**（reinforcement learning）：予測の正解データは無いが、利得関数という間接的な正解データがあるもの
+     - 囲碁や将棋のAIなどで使われる
+
+本講義では主に**教師あり学習**に関して述べていく。
+
+
+
+## 機械学習のタスク
+
+教師あり学習が行う主なタスクは次の２種類の予測問題になる。
+
+1. **回帰**（regression）：入力データから連続変数の出力を予測する
+     - 例：過去の気象データから明日の気温を予測する
+2. **分類**（classification）：入力データから離散変数の出力を予測する
+     - 例：顧客情報から、その顧客が商品を「買う」か「買わない」かを予測する
+
+今回は回帰を行う機械学習の例として**線形回帰**に再度触れ、分類を行う機械学習の例として**ロジスティック回帰**を紹介する。
+
+# 線形回帰
+
+```{r, echo=F}
+n <- 1000
+x <- 3 * rnorm(n) + 2
+y <- 2 * x + rnorm(n, sd = 4)
+
+library(tidyverse)
+# 以降のグラフの文字サイズを小さめにする
+theme_set(theme_gray(base_size = 9))
+
+# plot
+ggplot(tibble(y, x),
+       aes(x = x, y = y))+
+  geom_point(color = "Orange")+
+  geom_smooth(method = "lm", se = F, color = "SteelBlue")+
+  # labs(title = "2乗誤差関数")+
+  theme_classic()+
+  theme(axis.text.x = element_blank(),
+        axis.text.y = element_blank(),
+        axis.ticks = element_blank())
+```
+
+**線形回帰**（linear regression）は、予測の**目的変数**（objective variable, target variable）$y_i$と**特徴量**（feature）$x_{i1}, x_{i2}, ..., x_{im}$の間に次のような線形関係を仮定したモデルを建てて予測を行う[^1]。
+
+$$
+y_i = \beta_0 + \beta_1 x_{i1} + \beta_2 x_{i2} + \cdots + \beta_m x_{im} + \varepsilon_i
+$$
+
+ここで$\varepsilon_i$は誤差項である。
+
+[^1]: 統計学や計量経済学では$y$は被説明変数、$x$は説明変数のように呼ばれるが、機械学習の文脈ではそれぞれ目的変数、特徴量と呼ばれる。同様に残差（residual）を誤差（error）や損失（loss）と呼ぶ。
+
+## パラメータの推定方法
+
+### 二乗誤差の最小化
+
+教師あり学習では予測の悪さの指標として**誤差関数**（error function）あるいは**損失関数**（loss function）と呼ばれる関数$L(\boldsymbol{\theta})$を定義し、誤差を最小化することを主な基準としてパラメータを推定していく。
+
+線形回帰のパラメータ$\boldsymbol{\beta} = (\beta_1, \beta_2, \dots, \beta_m)^\top$の推定では、実測値$y_i$と予測値$\hat{y}_i$の二乗誤差$(y_i - \hat{y}_i)^2$の和
+
+$$
+L(\boldsymbol{\beta})
+= \sum_{i=1}^n (y_i - \hat{y}_i)^2
+$$
+
+を誤差関数に用いて、誤差$L(\boldsymbol{\beta})$を最小にするパラメータ
+
+$$
+% 定義
+\newcommand{\argmin}{\mathop{\rm arg~min}\limits}
+\hat{\boldsymbol{\beta}}^{OLS} = \argmin_{\boldsymbol{\beta}} L(\boldsymbol{\beta})
+$$
+
+採用する（なお、$\argmin$という記号は「関数の最小値を与える引数」という意味である）。
+
+二乗和誤差$L(\boldsymbol{\beta})$は（パラメータが1つの場合）U字型のカーブを描く関数になる。
+
+最小値が１つであり微分可能なので、推定値$\hat{\boldsymbol{\beta}}^{OLS}$を得るための計算が容易であるという便利な特性をもっている。
+
+```{r, echo=F}
+# data 
+x <- 3 * rnorm(1000) + 2
+y <- 0 * x + rnorm(1000, sd = 3)
+
+# ウェイトを変えながら残差を計算
+w <- -100:100 * 0.1
+for(i in 1:length(w)){
+  y_hat <- w[i] * x
+  e <- (y - y_hat)
+  cost <- sum(e^2) 
+  
+  if(i == 1){
+    cost_vec <- cost
+  } else {
+    cost_vec <- c(cost_vec, cost)
+  }
+}
+
+# plot
+ggplot(tibble(weight = w, loss = cost_vec),
+       aes(x = weight, y = loss))+
+  geom_line(color = "SteelBlue")+
+  labs(y = "L(β)", x = "β")+
+  theme_classic()+
+  theme(axis.text.x = element_blank(),
+        axis.text.y = element_blank(),
+        axis.ticks = element_blank())
+```
+
+### 推定量
+
+以下では説明の簡単のために、特徴量が１つの**単回帰モデル**（simple regression model）
+
+$$
+y_i = \beta_0 + \beta_1 x_{i} + \varepsilon_i
+$$
+
+の場合で説明していく。
+
+最小二乗法では二乗和誤差$L(\boldsymbol{\beta})$を最小化するようなパラメータ$\beta_j^*$の値を推定するのが目的である。$L(\boldsymbol{\beta})$は二次元で見たときU字型の関数であるため、最小値は次の条件（接線の傾きが0であること）を満たすパラメータとなる。
+
+$$
+\begin{cases}
+\frac{\partial L(\boldsymbol{\beta})}{\partial \beta_0} = -2 \sum_{i=1}^n (y_i - \beta_0 - \beta_1 x_i) = 0\\
+\frac{\partial L(\boldsymbol{\beta})}{\partial \beta_1} = -2 \sum_{i=1}^n (y_i - \beta_0 - \beta_1 x_i)x_i = 0
+\end{cases}
+$$
+
+
+```{r, echo=F}
+sse <- tibble(weight = w, loss = cost_vec)
+
+# plot
+ggplot(sse,
+       aes(x = weight, y = loss))+
+  geom_line(color = "SteelBlue")+
+  # 接線
+  geom_segment(aes(x = sse[sse$loss == min(sse$loss),"weight"][[1]] - 3,
+                   xend = sse[sse$loss == min(sse$loss),"weight"][[1]] + 3,
+                   y = min(sse$loss),
+                   yend = min(sse$loss)),
+               color = "orange")+
+  # 最小二乗推定値
+  geom_point(aes(x = sse[sse$loss == min(sse$loss),"weight"][[1]],
+                 y = min(sse$loss)),
+             color = "orange", size = 2)+
+  labs(y = "L(β)", x = "β")+
+  theme_classic()+
+  theme(axis.text.x = element_blank(),
+        axis.text.y = element_blank(),
+        axis.ticks = element_blank())
+```
+
+
+上記の式を整理すると、最小二乗推定量を求める式
+
+$$
+\begin{aligned}
+\hat{\beta}_0 &= \bar{y} - \hat{\beta}_1 \bar{x}\\
+\hat{\beta}_1 &= \frac{\sum_{i=1}^n(x_i-\bar{x})(y_i-\bar{y})}
+{\sum_{i=1}^n (x_i - \bar{x})^2}
+\end{aligned}
+$$
+
+が得られる。ここで$\bar{y}$と$\bar{x}$はそれぞれ$y_i$や$x_i$の平均値である。
+
+
+
+## Rでの実践
+
+### パッケージの読み込み
+
+今回の分析で使うパッケージを読み込む。
+
+```{r}
+pacman::p_load(tidyverse, 
+               AER, # HousePricesデータを使用
+               modelsummary, # 結果表の作成
+               MLmetrics, # 機械学習で用いる関数が実装
+               carData) # タイタニック号データを使用
+```
+
+### データの用意
+
+`{AER}`パッケージの`HousePrices`データを使用し、住宅の価格を予測する問題に取り組むことにする。このデータは、1987年の7〜9月にカナダのウィンザー市で売買された住宅546件のデータである。
+
+```{r}
+data("HousePrices") #AERパッケージのデータ
+head(HousePrices)
+```
+
+このデータセットには次の変数が含まれている
+
+- `price`：住宅の販売価格（カナダドル）
+- `lotsize`：敷地面積（平方フィート）
+- `bedrooms`：寝室の数
+- `bathrooms`：浴室（full bathroom）の数
+- `stories`：地下室を除いた階数
+- `driveway`：家に私道があるかどうか
+- `recreation`：レクリエーションルームがあるか
+- `fullbase`：内装が仕上げられた地下室があるか
+- `gasheat`：給湯にガスを使用しているか
+- `aircon`：セントラルエアコンがあるか
+- `garage`：ガレージの数
+- `prefer`：市内の人気のある地区に立地しているか
+
+機械学習の目的は未知のデータに対する予測性能を高めることである。
+したがって、データをモデルの学習（パラメータの推定）に使う「**訓練用データ**」と、学習に使わず予測性能の試験に使う「**テスト用データ**」に分割しておく。
+
+```{r}
+# ID列を追加
+df <- HousePrices |> rownames_to_column("ID")
+
+# 80%を訓練用データに
+set.seed(0)
+train <- df |> slice_sample(prop = 0.8)
+
+# 訓練用データに使っていないIDの行をテスト用データに
+test <- anti_join(df, train, by = "ID")
+```
+
+
+ID列は予測に使わないため削除しておく
+
+```{r}
+# ID列の削除
+train <- train |> select(-ID)
+test <- test |> select(-ID)
+```
+
+
+
+### 線形回帰の学習
+
+線形回帰は`lm()`関数で行うことができる。
+
+```{r}
+reg <- lm(log(price) ~ . , data = train)
+modelsummary(list("log(price)" = reg),
+             stars = TRUE,
+             gof_omit = "AIC|BIC|Log.Lik|RMSE")
+```
+
+
+### 予測精度の評価
+
+lmオブジェクトから予測値を計算させるには`predict()`関数にlmオブジェクトとデータフレームを入れて実行すればよい。
+
+```{r}
+# 既知のデータ（train）に対する予測値
+y_train_pred <- predict(reg, train) |> exp()  # 学習時に対数変換していたため予測値を指数変換して戻す
+# 実測値
+y_train_true <- train$price
+```
+
+予測精度の評価は、例えば**平均二乗誤差**（Mean of Squared Error: MSE）のような関数で評価を行う。
+
+$$
+MSE = \frac{1}{n} \sum_{i=1}^n (y_i - \hat{y}_i)^2
+$$
+
+なお、ここでの「**誤差**」とは、$y_i - \hat{y}_i$すなわち観測値と予測値の差であって、統計学や計量経済学でいうところの誤差項($\varepsilon$)とは異なる点に注意されたい。
+
+`{MLmetrics}`パッケージにはMSEのような機械学習で用いる関数が実装されているため、このパッケージをインストールして読み込む
+
+```{r}
+# 平均二乗誤差（MSE）による予測精度の評価
+MSE(y_train_pred, y_train_true)
+```
+
+MSEは二乗しているため、非常に値が大きくなってしまう。
+
+MSEの平方根をとることでこの点を修正したものが$RMSE$(root mean squared error)である。
+
+$$
+RMSE = \sqrt{\frac{1}{n} \sum_{i=1}^n (y_i - \hat{y}_i)^2}
+$$
+
+```{r}
+# 平方根平均二乗誤差（RMSE）による予測精度の評価
+RMSE(y_train_pred, y_train_true)
+```
+
+訓練用データの`price`の予測に際して約`r round(RMSE(y_train_true, y_train_pred)/10000, 1)`万カナダドルの誤差があることを示している。
+
+#### テスト用データに対する予測誤差{.unnumbered}
+
+回帰モデルにとって未知のデータである`test`データセットに対する予測値をみてみよう。
+
+```{r}
+# 未知のデータ（test）に対する予測値
+y_pred <- predict(reg, test) |> exp()
+# 実測値
+y_test <- test$price
+```
+
+```{r}
+# 平方根平均二乗誤差（RMSE）による予測精度の評価
+RMSE(y_pred, y_test)
+```
+
+データを訓練用とテスト用に任意の割合で分割してテスト用データに対する予測誤差を測る方法を**ホールドアウト（hold out）法**といい、その誤差の推定量を**ホールドアウト誤差（hold-out error）**という。
+
+一方で最初に行ったような訓練用データに対する予測誤差を**訓練誤差（training error）**という。訓練誤差は、モデルの学習に使ったデータそのものに対する誤差なので、一般に真の誤差（真の分布で誤差関数の期待値をとった誤差）よりも小さめになりやすい（予測性能を楽観的に評価してしまう）ことが知られている。そのため、機械学習の分野ではあまり重視されない。
+
+一方でホールドアウト誤差はデータを分割しなければならないためサンプルサイズが小さい状況と相性が悪い。この点を改善する方法として**交差検証（cross validation）**という方法がある。詳細は次回に述べる。
+
+
+#### （参考）その他の評価指標{.unnumbered}
+
+##### 平均絶対誤差（mean absolute error: MAE）{.unnumbered}
+
+$$
+MAE = \frac{1}{n} \sum_{i=1}^n |y_i - \hat{y}_i|
+$$
+
+```{r}
+MAE(y_pred, y_test)
+```
+
+
+絶対誤差は二乗誤差に比べると外れ値の影響を受けにくい特徴を持つため、予測を大きく外した個体の評価への影響を抑えたい状況ではMAEのほうが使いやすい場合がある。
+
+また、二乗して平方根をとっているRMSEに比べると直感的で多くの人にとって比較的わかりやすい指標でもある。
+
+
+##### 決定係数（coefficient of determination）{.unnumbered}
+
+回帰分析の当てはまりの指標として習う決定係数$R^2$も回帰モデルの予測性能の指標として使うことができる。
+
+$$
+R^2 = 1 - \frac{ \sum^n_{i=1} (y_i - \hat{y}_i)^2 }{ \sum^n_{i=1} (y_i - \bar{y})^2 }
+= 1 - \frac{ 残差の変動 }{ データの変動 }
+$$
+
+```{r}
+# MLmetricsの関数は、R2_Score(予測値, 実測値)の順に指定する
+R2_Score(y_pred, y_test)
+```
+
+
+# ロジスティック回帰
+
+**ロジスティック回帰**（logistic regression）は、目的変数に$\{0,1\}$のような二値変数や確率を使う回帰モデルである。
+
+特徴量$x_{i1}, x_{i2}, ..., x_{im}$の下で目的変数$y_i$が1の値をとる確率$P(y_i = 1| x_{i1}, x_{i2}, ..., x_{im})$を$p$、$P(y_i = 0| x_{i1}, x_{i2}, ..., x_{im})$を$1-p$とおくと、ロジスティック回帰モデルは
+
+$$
+\log \left( \frac{p}{1-p} \right) = \beta_0 + \beta_1 x_{i1} + \cdots + \beta_m x_{im}
+$$
+
+あるいは両辺の指数をとって整理した
+
+$$
+P(y_i = 1| x_{i1}, x_{i2}, ..., x_{im}) 
+= \frac{\exp(\beta_0 + \beta_1 x_{i1} + \cdots + \beta_m x_{im})}
+{1 + \exp(\beta_0 + \beta_1 x_{i1} + \cdots + \beta_m x_{im})}
+$$
+と表される。
+
+後者の式の右辺は**ロジスティック・シグモイド関数**（logistic sigmoid function）あるいは単に**シグモイド関数**（sigmoid function）と呼ばれる関数
+
+$$
+\sigma(z) = \frac{\exp(z)}{1 + \exp(z)} = \frac{1}{1 + \exp(-z)}
+$$
+
+で、任意の数を0から1の範囲に変換する関数である。
+
+
+```{r, echo=F}
+# シグモイド関数
+sigmoid <- function(x) 1 / (1 + exp(-x))
+
+# データ生成
+x <- -100:100 * 0.1
+y <- sigmoid(x)
+
+# plot
+ggplot(tibble(x, y),
+       aes(x = x, y = y))+
+  geom_line(color = "dodgerblue")+
+  labs(y = expression(sigma(x)), x = expression(x), title = "Sigmoid function")
+```
+
+
+## パラメータの推定方法
+
+ロジスティック回帰では**最尤法**（さいゆうほう、method of maximum likelihood）によりパラメータを推定する。
+
+最尤法は「得られたデータはデータが従う確率分布でもっとも出現確率が高い値が生じたもの」という仮定の下で、その確率分布のパラメータとして最も尤もらしい（最も確率が高くなる）パラメータを推定する。
+
+$n$個のサンプル$x_1, x_2, \dots, x_n$が同一の分布から独立に得られたと仮定する。データが従うと想定する確率分布の確率関数$P(x|\theta)$（$\theta$は確率分布のパラメータ）の同時確率関数
+
+$$
+P(x_1|\theta) \times P(x_2|\theta) \times \cdots \times P(x_n|\theta)
+= \prod_{i=1}^n P(x_i|\theta)
+$$
+
+を尤もらしさの指標として用いる。これを**尤度関数**（likelihood function）といい、$L(\theta)$と表す。
+
+
+### 例：コイン投げ
+
+例えば、あるコインを4回投げて表が1回出たとする。これを$p$の確率で表（$x=1$）が、$1-p$の確率で裏（$x=0$）が出る試行（ベルヌーイ試行）と捉えて、コインの表が出るかどうかは確率関数
+
+
+$$
+P(X = x | p) =
+\begin{cases}
+  p & x = 1 \text{のとき}\\
+  1 - p & x = 0 \text{のとき}
+\end{cases}
+$$
+
+のベルヌーイ分布に従うと仮定する（モデリングする）。
+
+4回投げて表が1回、裏が3回という結果（データ）を踏まえると、尤度関数$L(p)$は
+
+$$
+\begin{aligned}
+L(p)
+&= P(X = 1| p) \times P(X = 0| p) \times P(X = 0| p) \times P(X = 0| p)\\
+&= p^1(1-p)^3
+\end{aligned}
+$$
+
+となる。
+
+この尤度関数を描画してみると、尤度$L(p)$が最大になっている点でパラメータが$p = 0.25 = \frac{1}{4}$になっていることがわかる。
+
+```{r, echo=F}
+# 尤度関数
+L <- function(p, n = 4, k = 1)  p^k * (1 - p)^(n-k)
+
+# 描画用データ
+p <- 1:100 * 0.01
+df <- tibble(p, L(p))
+
+# plot
+ggplot(df, aes(x = p, y = `L(p)`))+
+  geom_line(color = "dodgerblue")+
+  labs(title = "Likelihood function L(p)")
+```
+
+
+### 対数尤度と交差エントロピー誤差
+
+確率の積は非常に小さな値になってしまうため、実際に計算する際は対数で変換した**対数尤度**（log-likelihood）
+
+$$
+\ell(\theta) = \ln L(\theta) = \sum_{i=1}^n \ln P(x_i|\theta)
+$$
+
+を使用する。
+
+
+```{r, echo=F}
+log_likelihood <- function(p, n = 4, k = 1) k * log(p) + (n - k) * log(1 - p)
+  
+# 描画用データ
+p <- 1:100 * 0.01
+df <- tibble(p, log_likelihood(p))
+
+# plot
+ggplot(df, aes(x = p, y = `log_likelihood(p)`))+
+  geom_line(color = "dodgerblue")+
+  labs(title = "Log-likelihood function")
+```
+
+また統計学の分野では尤度という言葉を使うが、機械学習の分野ではベルヌーイ分布の対数尤度の符号を反転させたものを**交差エントロピー誤差**（cross entropy error）と呼ぶ。
+
+$$
+\mathcal{L}(\theta)
+= - \ell(\theta)
+= - \ln L(\theta)
+$$
+
+符号を反転させることで「誤差を最小化するようなパラメータを推定する」という教師あり学習の標準的な枠組みに持っていくことができる。
+
+```{r, echo=F}
+# 描画用データ
+p <- 1:100 * 0.01
+df <- tibble(p, -log_likelihood(p))
+
+# plot
+ggplot(df, aes(x = p, y = `-log_likelihood(p)`))+
+  geom_line(color = "dodgerblue")+
+  labs(title = "Cross-Entropy Error")
+```
+
+
+### ニュートン法
+
+最尤法では一般に解析的には解が求まらないため、数値的に解いていく。尤度が高くなる方向（交差エントロピー誤差が下がる方向）へ少しずつ推定値を変える計算を何度も反復することで推定する。
+
+この方法の大まかな流れは次のようになる。まず、初期値$\hat{\theta}_{0}$を乱数などで適当に決める。そして$t$回目の反復では、現状の推定値$\hat{\theta}_{t}$の地点における交差エントロピー誤差$\mathcal{L}$の傾き（1次の導関数$\mathcal{L}'(\hat{\theta}_{t})$）を用いて、傾きと逆の方向（誤差が下がる方向）に推定値を更新する。もっとも単純な方法は、次のように更新する**勾配降下法**（gradient descent）である。
+
+$$
+\hat{\theta}_{t+1} = \hat{\theta}_{t} - \eta \, \mathcal{L}'(\hat{\theta}_{t})
+$$
+
+ここで$\eta$は1回の更新の大きさを決める正の定数で、**学習率**（learning rate）と呼ばれる。
+
+そして、更新してもあまり変化しなくなったら（ある小さな正の数$\varepsilon$について$|\hat{\theta}_{t+1} - \hat{\theta}_{t}| < \varepsilon$を満たすなら）反復を終了して$\hat{\theta}_{t+1}$を最終的な解とする。
+
+ロジスティック回帰の推定では**ニュートン法**（Newton's method）と呼ばれる方法を用いることが多い。ニュートン法では、1次の導関数（傾き）に加えて2次の導関数（傾きの変化の度合い、つまり曲がり具合）も用いて、次のように推定値を更新する。
+
+$$
+\hat{\theta}_{t+1} = \hat{\theta}_{t}
+- \frac
+{ \mathcal{L}'(\hat{\theta}_{t}) }
+{ \mathcal{L}''(\hat{\theta}_{t}) }
+$$
+
+勾配降下法の学習率$\eta$の代わりに$1/\mathcal{L}''(\hat{\theta}_{t})$を用いていると考えることもできる。誤差関数の曲がり具合に応じて更新の大きさが自動的に調整されるため、勾配降下法よりも少ない反復回数で解にたどり着くことが多い。
+
+コイン投げの例で使用した交差エントロピー誤差において実際にこの反復計算を行うと、次の図のようになる（初期値は0.9とした）
+
+```{r, echo=F, fig.width=6, fig.height=3}
+grad <- function(p, n = 4, k = 1) (k * (1/p)) - ( (n - k) * (1/(1-p)) )
+hess <- function(p, n = 4, k = 1) -(k* (1 / p^2) + (n - k) * (1 / (1 - p)^2))
+
+p <- 0.9  # 初期値
+p_vec <- c(p)  # 結果保存用ベクトル
+p_prev_vec <- c(NA)
+e <- 0.0001
+for (i in 1:10) {
+  p_prev <- p
+  p <- p - (grad(p) / hess(p))  # pを更新
+
+  # 結果をベクトルに保存
+  p_vec <- append(p_vec, p)
+  p_prev_vec <- append(p_prev_vec, p_prev)
+
+  # 終了判定
+  if (abs(p_prev - p) < e) break
+}
+
+# 結果Dfを縦持ちで保存
+estimates <- tibble(
+  new = p_vec,
+  prev = p_prev_vec,
+  desc = p_vec < p_prev_vec,
+  反復回数 = 1:length(p_vec) |> as.factor()
+) |> 
+  tidyr::pivot_longer(
+    cols = c(-`反復回数`, -desc),
+    names_to = "state",
+    values_to = "p"
+  ) |> 
+  mutate(error = -log_likelihood(p))
+
+
+# 描画用データ
+p <- 1:100 * 0.01
+df <- tibble(p, `L(p)` = -log_likelihood(p))
+
+# plot
+ggplot(estimates, aes(x = p, y = error))+
+  geom_line(data=df, mapping=aes(x = p, y = `L(p)`),
+            color = "dodgerblue") +
+  geom_point(data = estimates |> filter(state == "new"),
+             mapping = aes(color=`反復回数`))+
+  geom_line(mapping = aes(x = p, y = error, group=`反復回数`),
+            data = estimates |> na.omit() |> filter(desc == T),
+            arrow = arrow(length=unit(0.30, "cm"), ends="first", type = "open"))+
+  geom_line(mapping = aes(x = p, y = error, group=`反復回数`),
+            data = estimates |> na.omit() |> filter(desc == F),
+            arrow = arrow(length=unit(0.30, "cm"), ends="last", type = "open"))+
+    labs(title = "ニュートン法によるパラメータ更新", y = "Error")
+```
+
+
+
+## Rでの実践
+
+### パッケージの読み込み
+
+今回の分析で使うパッケージを読み込む（すでに一度やっているので、飛ばしても良い）。
+
+```{r}
+pacman::p_load(tidyverse, 
+               AER, # HousePricesデータを使用
+               modelsummary, # 結果表の作成
+               MLmetrics, # 機械学習で用いる関数が実装
+               carData) # タイタニック号データを使用
+```
+
+### データの用意
+
+`{carData}`パッケージの`TitanicSurvival`データセットを使う
+
+```{r}
+data("TitanicSurvival")　#carDataに入っている。
+head(TitanicSurvival)
+```
+
+このデータセットは1912年のタイタニック号の沈没事故の乗客の生死に関するデータで、次の変数が含まれている
+
+- `survived`：生存したかどうか
+- `sex`：性別
+- `age`：年齢（1歳に満たない幼児は小数）。263の欠損値を含む。
+- `passengerClass`：船室の等級
+
+このデータセットには欠損値が含まれているため、まず欠損値を除去する
+
+```{r}
+# NA（欠損値）を含む行を削除
+titanic <- na.omit(TitanicSurvival)
+```
+
+そしてデータを訓練用・テスト用に分割する。
+
+```{r}
+# ID列を追加
+df <- titanic |> rownames_to_column("ID")
+
+# 80%を訓練用データに
+set.seed(0)
+train <- df |> slice_sample(prop = 0.8)
+
+# 訓練用データに使っていないIDの行をテスト用データに
+test <- anti_join(df, train, by = "ID")
+
+# ID列は予測に使わないため削除しておく
+train <- train |> select(-ID)
+test <- test |> select(-ID)
+```
+
+
+### ロジスティック回帰の学習
+
+ロジスティック回帰は`glm()`関数で実行できる（なお、`glm()`はパラメータ推定に反復重み付き最小二乗法（IRLS）を使用している。ロジスティック回帰の場合、これはニュートン法（ニュートン・ラフソン法）と同じ計算になる）。
+
+```{r}
+clf <- glm(survived ~ . , family = binomial(link = "logit"), data = train)
+modelsummary(list("survived" = clf),
+             stars = TRUE,
+             gof_omit = "AIC|BIC|Log.Lik|RMSE")
+```
+
+推定された係数を見ると、性別が男性であったり、年齢が高かったり、客室の等級が低い場合は生存する確率が下がる関係が見られ、女性や子供を守るように努めたのであろうことが推測できる。
+
+#### （参考）オッズ比による係数の解釈{.unnumbered}
+
+ロジスティック回帰の係数$\beta_j$は、特徴量$x_j$が1単位増えたときの対数オッズ$\log \left( \frac{p}{1-p} \right)$の変化を表す。そのため、係数の大きさをそのまま「生存確率の変化」として読むことはできない。
+
+そこで、係数の指数をとった$\exp(\beta_j)$がよく使われる。これは**オッズ比**（odds ratio）と呼ばれ、$x_j$が1単位増えたときに、オッズ$\frac{p}{1-p}$（生存する確率と生存しない確率の比）が何倍になるかを表す。
+
+```{r}
+# オッズ比（係数の指数をとったもの）
+exp(coef(clf))
+```
+
+例えば`sexmale`のオッズ比は約`r sprintf("%.2f", exp(coef(clf))["sexmale"])`であり、（年齢と客室の等級が同じであれば）男性の生存のオッズは女性の約`r sprintf("%.2f", exp(coef(clf))["sexmale"])`倍であることを意味する。また`age`のオッズ比は約`r sprintf("%.3f", exp(coef(clf))["age"])`であり、年齢が1歳上がるごとに生存のオッズが約`r sprintf("%.3f", exp(coef(clf))["age"])`倍になる（約`r sprintf("%.1f", (1 - exp(coef(clf))["age"]) * 100)`%下がる）ことを意味する。
+
+
+### 予測精度の評価
+
+`glm()`関数の予測値も`predict()`関数で出力できる。ただし、ロジスティック回帰はデフォルトでは対数オッズ$\log \left( \frac{p}{1-p} \right)$が出される。`type = "response"`を指定してやることで確率値$P(y_i = 1| x_{i1}, x_{i2}, ..., x_{im})$のほうを出力してくれる。
+
+```{r}
+# 未知のデータ（test）に対する予測値（確率）
+p_pred <- predict(clf, test, type = "response")
+```
+
+`predict(type = "response")`で出力される値は確率値であり、そのままでは使いにくいので`if_else()`関数で二値変数に変換する
+
+```{r}
+# 予測した確率が「0.5未満ならno, それ以外はyes」となるよう変換
+y_pred <- if_else(p_pred < 0.5, "no", "yes")
+
+# 実測値
+y_test <- test$survived
+```
+
+#### 混同行列{.unnumbered}
+
+<center>
+<img src='10_OLS_logistic.assets/1550735091686.png' width = 60%>
+</center>
+
+分類（被説明変数が離散変数の予測）の評価指標を考える際に基本となるのが**混同行列**（confusion matrix）である。
+
+これは予測値と実測値のクロス集計表であり、上の図のような構造になっている。
+
+表のPositive, Negativeが予測の被説明変数がとる値の種類で、「実測値がPositiveなものを予測値でもPositiveと予測できていればTrue Positive（真陽性）」という具合に、予測の正誤と予測値の値から４つの区分に分類される。
+
+正しく予測できたものはTrue PositiveやTrue Negativeになり、予測を誤ったものはFalse PositiveかFalse Negativeに入る。
+
+今回は、生存（`yes`）をPositive、死亡（`no`）をNegativeとする。つまり、「生存すること」を予測するモデルとして評価する。
+
+Rでは`table()`関数を実行すればクロス集計表を作成できる。
+
+```{r}
+# confusion matrix（行が実測値、列が予測値）
+table(y_test, y_pred)
+```
+
+`table()`の結果は、行が実測値、列が予測値である。ただし、`no`（Negative）が先に並ぶので、上の図とは行と列の並び順が逆になっている点に注意。例えば、右下のセル（実測値も予測値も`yes`）がTrue Positive、左上のセル（実測値も予測値も`no`）がTrue Negativeである。
+
+誤った分類をしているものもそれなりにある。
+
+誤分類の程度を測る指標の代表的なものに次の３つの指標がある。
+
+
+- **正解率**（Accuracy）：正しく予測できた数÷予測した全ての数
+
+$$
+Accuracy = \frac{TP + TN}{TP + FP + FN + TN}
+$$
+
+- **適合率**（precision）：予測したPositiveにおいて正しく予測できたものの割合
+
+$$
+Precision = \frac{TP}{TP+FP}
+$$
+
+
+- **再現率**（recall）：実際にPositiveであるデータのうち正しく予測できたものの割合
+
+$$
+Recall = \frac{TP}{TP+FN}
+$$
+
+
+
+<center>
+<img src='10_OLS_logistic.assets/1550736063802.png' width = 80%>
+</center>
+
+
+もっともシンプルな考え方で作られていて直感的にもわかりやすいのは正解率である。ただし、世の中の分類問題では、それぞれのカテゴリーの出現頻度が大きく異なることが少なくない（例えばローンを返せなくなる人を予測する場合、そうした人は全体の中のごくわずかである）。そのため適合率・再現率など正解率以外の様々な評価指標が作られている[^2]。
+
+[^2]: なお、そのようなクラスごとの出現頻度の異なるデータは**不均衡データ**（imbalanced data）と呼ばれ、研究も多い（[大崎、2022](https://www.ai-gakkai.or.jp/resource/my-bookmark/my-bookmark_vol37-no3/)）
+
+
+Rでは`{MLmetrics}`パッケージにそれぞれ用意されている。
+
+なお、`{MLmetrics}`の`Precision()`や`Recall()`は、`positive`を指定しないと、アルファベット順で最初の値（今回は`no`）をPositiveとして計算してしまう。そのため、`positive = "yes"`として、生存をPositiveとすることを明示する。
+
+```{r}
+# 正解率
+Accuracy(y_pred, y_test)
+# 適合率（生存をPositiveとする）
+Precision(y_test, y_pred, positive = "yes")
+# 再現率（生存をPositiveとする）
+Recall(y_test, y_pred, positive = "yes")
+```
+
+正解率は約`r sprintf("%.2f", Accuracy(y_pred, y_test))`、適合率は約`r sprintf("%.2f", Precision(y_test, y_pred, positive = "yes"))`、再現率は約`r sprintf("%.2f", Recall(y_test, y_pred, positive = "yes"))`である。つまり、生存すると予測した人のうち約`r round(Precision(y_test, y_pred, positive = "yes") * 100)`%が実際に生存しており、実際に生存した人のうち約`r round(Recall(y_test, y_pred, positive = "yes") * 100)`%を生存すると予測できている。
+
+
+#### 複数の閾値にわたって評価する指標{.unnumbered}
+
+分類においては「このクラスに属すると思われる確率」を算出し、何らかの閾値を決めて確率値を分類のカテゴリの値に変換して評価を行うことになる。今回の場合、0.5を閾値としていた。
+
+この閾値の取り方によってPrecisionやRecallなどの値も変わってくる。
+
+```{r}
+# 予測確率と実際のラベル
+tibble(y_test, p_pred) |> ggplot(aes(x = p_pred, fill = y_test)) + 
+  geom_histogram(bins = 20, alpha = .5)
+```
+
+閾値を0.5より高くする（例えば0.7）と、生存の確率がかなり高い人だけを「生存」と予測するので、Precisionは上がるがRecallは下がる。逆に閾値を低くする（例えば0.05）と、ほとんどの人を「生存」と予測するので、Recallは上がるがPrecisionは下がる。
+
+
+```{r}
+# 閾値=0.7
+y_pred <- if_else(p_pred < 0.7, "no", "yes")
+
+tibble(
+  precision = Precision(y_test, y_pred, positive = "yes"),
+  recall = Recall(y_test, y_pred, positive = "yes")
+)
+```
+
+
+```{r}
+# 閾値=0.05
+y_pred <- if_else(p_pred < 0.05, "no", "yes")
+
+tibble(
+  precision = Precision(y_test, y_pred, positive = "yes"),
+  recall = Recall(y_test, y_pred, positive = "yes")
+)
+```
+
+
+##### Precision-Recall curve / average precision{.unnumbered}
+
+閾値を様々な値に変えていった場合におけるPrecisionとRecallをプロットした曲線のことをPrecision-Recall curveという。
+
+```{r}
+# （参考） Precision-Recall curve
+# さまざまな閾値のもとでのPrecisionとRecallを計算する
+metrics <- tibble() # 空のデータフレーム
+for (threshold in seq(0, 1, 0.01)) {
+  # ある閾値（threshold）のもとでの分類結果
+  y_pred <- if_else(p_pred < threshold, "no", "yes")
+  # 1行だけのデータフレーム
+  metric <- tibble(
+    threshold,
+    precision = Precision(y_test, y_pred, positive = "yes"),
+    recall = Recall(y_test, y_pred, positive = "yes")
+  )
+  metrics <- bind_rows(metrics, metric) # データフレームを結合して行を追加
+}
+
+# plot
+metrics |> filter(!is.na(precision)) |> ggplot(aes(x = recall, y = precision)) +
+  geom_line() + 
+  labs(title="Precision-Recall curve")
+```
+
+分類モデルの性能が高いほど曲線の下側の面積（area under the curve: AUC）が大きくなる。この面積は$K$個の閾値の下でのrecall $R_k$とprecision $P_k$を用いて
+
+$$
+AP = \sum^K_{k=1} (R_k - R_{k-1}) P_k
+$$
+
+のように計算されるもので、この指標はaverage precision (AP)やarea under the precision-recall curve (AUC-PR; PR-AUC)と呼ばれる。
+
+```{r}
+# Area Under the Precision-Recall Curve
+MLmetrics::PRAUC(p_pred, y_test)
+```
+
+
+##### ROC-AUC{.unnumbered}
+
+true positive rate$TPR$（recallの別名、陽性者を正しく陽性だと当てる率、sensitivityとも）とfalse positive rate$FPR$（陰性者のうち偽陽性になる率）
+
+$$
+\begin{aligned}
+TPR &= \frac{TP}{P} = \frac{TP}{TP + FN} = \frac{Positiveと正しく予測したもの}{Positiveのもの}\\
+FPR &= \frac{FP}{N} = \frac{FP}{FP + TN} = \frac{Positiveと誤って予測したもの}{Negativeのもの}
+\end{aligned}
+$$
+
+を用いて閾値を変えながら描いた曲線をreceiver operating characteristic（**ROC**; 受信者操作特性）曲線という。
+
+```{r}
+# （参考） ROC curve
+metrics <- tibble() # 空のデータフレーム
+for (threshold in seq(0, 1, 0.01)) {
+  # ある閾値（threshold）のもとでの分類結果
+  y_pred <- if_else(p_pred < threshold, "no", "yes")
+  # 1行だけのデータフレーム
+  metric <- tibble(
+    threshold,
+    tpr = MLmetrics::Sensitivity(y_test, y_pred, positive = "yes"),
+    fpr = 1 - MLmetrics::Specificity(y_test, y_pred, positive = "yes") # FPR = 1 - 特異度
+  )
+  metrics <- bind_rows(metrics, metric) # データフレームを結合して行を追加
+}
+
+# plot
+metrics |> filter(!is.na(tpr) & !is.na(fpr)) |> ggplot(aes(x = fpr, y = tpr)) +
+  geom_line() + 
+  geom_abline(slope=1, linetype = "dashed") +
+  labs(title="ROC curve", x="False Positive Rate", y="True Positive Rate")
+```
+
+この曲線の下側の面積を**ROC-AUC**と呼ぶ（単にAUCと呼ばれることもある）。ランダムな予測（図中の点線）の下ではROC-AUCは0.5になるため、0.5との比較によって予測モデルの性能を評価できる。
+
+```{r}
+y_test_int <- if_else(y_test == "yes", 1, 0) # {0, 1}の整数型に変換
+MLmetrics::AUC(p_pred, y_test_int) # ROC-AUC
+```
+
+ROC-AUCは、「実際に生存した人と死亡した人を1人ずつランダムに選んだときに、生存した人のほうが高い予測確率をつけられている確率」と解釈することもできる。予測確率の高い順にテスト用データを並べてみると、上位には実際に生存した人（`yes`）が多いことがわかる。
+
+```{r}
+# 予測確率の高い順に並べる
+tibble(y_test, p_pred) |> arrange(desc(p_pred))
+```
+
+
+
+# 参考文献
+
+機械学習の教科書はたくさん出版されており、ウェブ上の解説も多い。各自いろいろ調べて、自分の関心やニーズに合うものを探してほしい。
+
+- **Gareth James, Daniela Witten, Trevor Hastie and Robert Tibshirani (2021) [An Introduction to Statistical Learning: with Applications in R](https://www.statlearning.com/)**（第2版、Springer、PDF版は無料、英語）
+    - 機械学習（統計的学習）の定番の入門書。第3章（線形回帰）と第4章（分類。ロジスティック回帰や混同行列、ROC曲線など）が本講義の内容と対応している。Rのコードつき。
+    - 同じサイトで、Pythonのコードを用いた版（*An Introduction to Statistical Learning: with Applications in Python*、2023年）も無料で公開されている。また、第1版には日本語訳（『Rによる統計的学習入門』朝倉書店、2018年）がある。
+
+- **Katagiri (2020)「[計量経済学と機械学習の関係‒AI はさだめ, さだめは反事実‒](https://github.com/Gedevan-Aleksizde/20190703_ML_ECON)」**（日本語）
+    - 計量経済学と機械学習の関係について詳しく解説している（やや高度な内容）。
+
+
+# （おまけ）Pythonで同様の作業を行う場合
+
+本講義の演習はRで行うが、参考として、ここまで学んだ内容に対応するPythonのコードを簡単に紹介する。
+
+Pythonで機械学習を行う際には、**scikit-learn**（`sklearn`）というパッケージが最もよく使われている。線形回帰やロジスティック回帰だけでなく、データの分割や評価指標の計算、次回以降に学ぶさまざまな機械学習の手法も、このパッケージで統一的な書き方で使うことができる。
+
+```python
+# ターミナル上で実行（Rのinstall.packages()に相当）
+# pip install numpy pandas scikit-learn
+```
+
+```python
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.metrics import (root_mean_squared_error, mean_absolute_error, r2_score,
+                             confusion_matrix, accuracy_score, precision_score,
+                             recall_score, average_precision_score, roc_auc_score)
+```
+
+なお、scikit-learnの評価指標の関数は、`root_mean_squared_error(実測値, 予測値)`のように、**実測値、予測値の順**に指定する（Rの`{MLmetrics}`の`RMSE()`などとは逆の順序なので注意）。
+
+## 線形回帰
+
+Rの`{AER}`パッケージの`HousePrices`データを、Rのデータセットを公開しているサイト（Rdatasets）からCSVで読み込む。
+
+```python
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/AER/HousePrices.csv"
+house = pd.read_csv(url).drop(columns="rownames")  # 行番号の列は不要なので削除
+house.head()
+```
+
+（※Macで公式サイト版のPythonを使っている場合、ここで`SSL: CERTIFICATE_VERIFY_FAILED`というエラーが出ることがある。その場合は、Pythonのインストールフォルダにある`Install Certificates.command`を一度実行すればよい。）
+
+scikit-learnでは、特徴量`X`と目的変数`y`を別々に用意する。また、`yes`/`no`のような文字列の変数は、`pd.get_dummies()`で0/1のダミー変数に変換しておく必要がある（Rの`lm()`では自動で行われる）。
+
+```python
+# 特徴量：yes/noの変数をダミー変数に変換（drop_first=Trueで「no」を基準にする）
+X = pd.get_dummies(house.drop(columns="price"), drop_first=True, dtype=int)
+# 目的変数：対数をとった価格
+y = np.log(house["price"])
+
+# 80%を訓練用データ、20%をテスト用データに分割
+X_train, X_test, y_train, y_test = train_test_split(X, y, train_size=0.8, random_state=0)
+
+# 線形回帰の学習
+reg = LinearRegression().fit(X_train, y_train)
+pd.Series(reg.coef_, index=X.columns)  # 係数
+```
+
+```python
+# テスト用データに対する予測値（対数変換していたので指数変換して戻す）
+y_pred = np.exp(reg.predict(X_test))
+y_true = np.exp(y_test)
+
+print("RMSE:", root_mean_squared_error(y_true, y_pred))
+print("MAE:", mean_absolute_error(y_true, y_pred))
+print("R2:", r2_score(y_true, y_pred))
+```
+
+データの分割の仕方がRとは異なるので、RMSEなどの値はRとは少し異なる（RMSEは約1.6万カナダドル）。
+
+## ロジスティック回帰
+
+`{carData}`パッケージの`TitanicSurvival`データも、同じくRdatasetsから読み込む。
+
+```python
+url = "https://vincentarelbundock.github.io/Rdatasets/csv/carData/TitanicSurvival.csv"
+titanic = pd.read_csv(url).drop(columns="rownames").dropna()  # 欠損値を含む行を削除
+
+X = pd.get_dummies(titanic.drop(columns="survived"), drop_first=True, dtype=int)
+y = np.where(titanic["survived"] == "yes", 1, 0)  # 生存=1（Positive）、死亡=0
+
+X_train, X_test, y_train, y_test = train_test_split(X, y, train_size=0.8, random_state=0)
+```
+
+scikit-learnの`LogisticRegression()`は、初期設定では**正則化**（係数が大きくなりすぎないように罰則を加える方法。詳しくは次回以降に学ぶ）がかかっている。Rの`glm()`と同じ通常のロジスティック回帰にするには、`C=np.inf`として正則化をなくす。
+
+```python
+clf = LogisticRegression(C=np.inf, max_iter=1000).fit(X_train, y_train)
+
+coef = pd.Series(clf.coef_[0], index=X.columns)
+print(coef)          # 係数
+print(np.exp(coef))  # オッズ比
+```
+
+```python
+# テスト用データに対する予測値（生存＝1の確率）
+p_pred = clf.predict_proba(X_test)[:, 1]
+# 閾値0.5で0/1に変換
+y_pred = np.where(p_pred >= 0.5, 1, 0)
+
+print(confusion_matrix(y_test, y_pred))  # 混同行列（行が実測値、列が予測値。0, 1の順）
+print("Accuracy:", accuracy_score(y_test, y_pred))
+print("Precision:", precision_score(y_test, y_pred))  # 1（生存）をPositiveとして計算
+print("Recall:", recall_score(y_test, y_pred))
+print("PR-AUC (AP):", average_precision_score(y_test, p_pred))
+print("ROC-AUC:", roc_auc_score(y_test, p_pred))
+```
+
+`precision_score()`や`recall_score()`は、初期設定で1をPositiveとして計算する。また、`average_precision_score()`は本文のAPの式で計算するので、`{MLmetrics}`の`PRAUC()`（曲線の下の面積を台形で近似して計算する）とは値が少し異なる。
+
+なお、Rの`summary()`のように、係数の標準誤差や$p$値も含めた結果を表示したい場合は、**statsmodels**の`smf.logit()`を使えばよい（第4回のおまけで紹介した`smf.ols()`と同じ書き方ができる）。

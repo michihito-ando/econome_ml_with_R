@@ -471,3 +471,97 @@ var filterRegex = new RegExp('/' + window.location.host + '/');
 8. **「（おまけ）Pythonで同様の作業を行う場合」を追加**: NumPyによるデータ生成、`groupby()`による4つの平均値とDID、pyfixest（pooledと`| ID + year`、`vcov={"CRV1": "ID"}`）、linearmodels `PanelOLS`（`training + EntityEffects + TimeEffects`）。
    - **linearmodelsのハマりどころ**: 既定では、個体と時間の2つの固定効果があると固定効果の数を補正に含める（`auto_df`は、入れ子の固定効果が1つだけのときしか補正から外さない）ため、SEが約3.46とlm_robustと同じく膨らむ。`count_effects=False`だけでは変わらず、`auto_df=False, count_effects=False`の両方を指定すると約2.44となり、pyfixest（2.444）やRのfeolsとほぼ一致（linearmodels 7.1、pyfixest 0.60.0）。本文でその旨を説明。
    - Python側の結果: DID 496.961、pooledのSE 12.691。掲載したコードを一時的なvenvで実行して確認し、venvは削除済み。
+
+## 2026-11-11: 課題（`kadai/`）の作成
+
+これまでの課題1（自分で選んだデータでデータ整理・可視化・回帰分析）と課題2（TitanicSurvival/HousePricesの予測）を、一つの課題にまとめた。qmd移行とは別の作業だが、経緯を残しておく。
+
+### ファイル
+
+| ファイル | 内容 | git |
+|---|---|---|
+| `kadai/data_science_kadai.qmd`/`.html` | 課題文（学生向け） | 管理する |
+| `kadai/kadai_template.qmd`/`.html` | 学生が使うレポートの雛形（見出しとYAMLのみ） | 管理する |
+| `kadai/model_answer.qmd`/`.html` | 模範解答例（教員用・非公開） | `.gitignore`で除外 |
+| `kadai/ボツ/` | 没になった旧版一式 | `.gitignore`で除外 |
+
+### 課題の構成（最終版）
+
+- **課題A**: `{causaldata}`の`nsw_mixtape`のうち処置群（185人）と`cps_mixtape`（15,992人）を結合した観察データで、A1 データ可視化、A2 回帰分析、A3 マッチング法または傾向スコア法、A4 機械学習による予測（train/test 7:3、3モデル以上、テストRMSE、変数重要度と因果効果の違いの考察）。実験データ（NSWの対照群）は使わない。
+- **課題B**: 旧課題1と同じ内容（X・Y・Z、手順1〜5、時系列データ禁止・1人当たりにする等の注意点）。データの候補にSSDSEを追加し、レポート調で書くことが望ましい旨を追記。
+- 共通: 生成AIの利用は禁止せず、レポート末尾の「生成AI利用申告」を必須に（申告した利用は減点しない、申告がなければ減点）。提出は課題A・Bをまとめたhtml 1つ＋課題Bのデータ。採点基準は旧課題のS/A/B/Cの文言に、「判断の質を重視」を追加。
+
+### 没になった案（`kadai/ボツ/`）
+
+最初の版は「パートA（NSWの実験データをベンチマークにした観察データの分析）＋パートB（生成AIが書いた、という設定の誤りを含むコードの検証）＋パートC（自分のデータ、任意・分析計画書の中間提出つき）」だった。ユーザーの判断で、パートBと分析計画書は不採用、実験データは使わない構成に変更。パートBのコード（`ai_generated_analysis.R`）には、NSW対照群の混入、処置後変数`u78`のコントロール（bad control）、`u78`による予測のリーケージ、学習データでの精度評価、変数重要度の因果的な解釈などを仕込んでいた。
+
+### 模範解答の参照値（R 4.5.2）
+
+| 推定 | treatの係数 | SE |
+|---|--:|--:|
+| 単回帰 | −8,498 | 582 |
+| 重回帰（属性のみ） | −3,437 | 612 |
+| 重回帰（属性＋訓練前所得） | 1,137 | 628 |
+| 共変量マッチング（マハラノビス、復元、ATT） | 1,495 | 854 |
+| 傾向スコアマッチング（glm、復元、ATT、seed 1） | 2,117 | 878 |
+| IPW（ATT、`lm_weightit()`） | 1,503 | 727 |
+| （参考）実験データ | 1,794 | 671 |
+
+- A4（seed 2026）: テストRMSEはOLS 6,932、OLS（特徴量追加）6,933、ラッソ 6,931、RF 6,958。RFの学習データでのRMSEは5,487。`treat`の変数重要度は低い（処置群は全体の約1.1%）。
+- 共通サポートが狭い: マッチングで選ばれるCPSは111〜117人、IPWの対照群の有効サンプルサイズは約144人。
+
+### わかったこと・ハマりどころ
+
+- **IPWの重みのトリミング**: `WeightIt::trim(w, at = 0.99)`で上位1%を切り詰めると、推定値が約150ドルまで落ちる。処置群（全体の約1%、重みはすべて1）が99パーセンタイルにかかり、対照群の重みが一律に切り詰められるため。学生が同じことをして「効果なし」と書く可能性があるので、採点時に注意。
+- **日本語のグラフ**: 第3回以降と同じく、`dev = "ragg_png"`を指定しないと模範解答のグラフの日本語が□になった。雛形には、文字化けした場合に外すコメントアウトの行として入れた（`{ragg}`が入っていない学生の環境でエラーにならないように）。
+- 模範解答は講義の規約に合わせた: 列名は英語にして表示だけ`kable(col.names = ...)`で日本語、`|>`と`<-`、表は`{modelsummary}`、回帰は`feols()`、IPWは第5回と同じ`lm_weightit()`（傾向スコアの推定を考慮した標準誤差）。3つのqmdとも`link-external-filter`を指定。
+- Mixtapeの参考文献は第5・9回と同じ書式（The Remix＝Mixtape（2021年）の第2版）。初版のウェブ版は`https://mixtape-1ed.netlify.app/`に移っている。
+- 検証のため、このマシンに`{causaldata}`・`{glmnet}`・`{randomForest}`をCRANからインストールした。
+
+## 2026-12-01: 10_OLS_logistic.Rmd → 10_OLS_logistic.qmd
+
+第10回「機械学習１：線形回帰・ロジスティック回帰」を、第1〜9回と同じ方針でqmd化。
+
+### やったこと
+
+1. **[10_OLS_logistic.qmd](10_OLS_logistic.qmd) を新規作成**。YAMLは第9回と同じ形。ただし目次の深さは元のRmdと同じ3（`toc-depth: 3`。第10回は「####」「#####」の小見出しが多い）、図のサイズは元と同じくsetupチャンクの`fig.height = 2.5, fig.width = 3`。First versionは2019-06-14（`docs/10_OLS_logistic.html`が最初に追加されたコミット5eac414。第9回と同じコミットで、当時のhtml内の日付も2019-06-14）。`latex_engine`・`classoption`などPDF用の設定は削除。
+2. `%>%`→`|>`、代入の`=`→`<-`（関数の引数の`=`はそのまま）、`{-}`→`{.unnumbered}`。
+3. **最初の図の`theme_set()`を修正**: 元は`ggplot() + ... + theme_set(theme_gray(base_size = 9, base_family = "HiraginoSans-W3"))`と、ggplotの式の中に`theme_set()`を足していた。`theme_set()`は「それまでのテーマ」を返すので、その図には意図しないテーマが足される。`theme_set(theme_gray(base_size = 9))`を図の前に独立した文として実行する形に（日本語は`ragg_png`で表示できるので`base_family`は不要）。
+4. 明らかな誤りの修正:
+   - 最小二乗推定量の式: $\hat\beta_0 = \bar y - \beta_1 \bar x$ → $\hat\beta_1$、$\bar{y_i}$ → $\bar y$。`align`→`aligned`（コイン投げの尤度の式も）。
+   - FPRの式: $FP/(FN + TN)$ → $FP/(FP + TN)$。分子の説明「Positiveを外したもの」→「Positiveと誤って予測したもの」（TPRは「Positiveと正しく予測したもの」）。2本の式を`aligned`でそろえた。
+   - `predict()`の既定の出力「オッズ比$\log(p/(1-p))$」→「対数オッズ」。$x_{ip}$→$x_{im}$（他の式と記号をそろえた）。
+   - 「ニュートン法と呼ばれるという方法」→「と呼ばれる方法」。
+   - `head(TitanicSurvival)`の出力が2回表示されていた（`echo=F`の同じチャンクが重複）ので、重複を削除。
+
+### 確認したこと（提案事項の根拠）
+
+- **`{MLmetrics}`の`Precision()`・`Recall()`・`Sensitivity()`・`Specificity()`は、`positive`を指定しないと因子の最初の水準（`"no"`＝死亡）をPositiveとして扱う**。そのため、本文の適合率0.764・再現率0.843、閾値を変えた例、Precision-Recall曲線は、いずれも「死亡（no）」をPositiveとした値になっている。一方、`PRAUC()`・`AUC()`は`"yes"`（生存）の確率`p_pred`で計算しているので、PR曲線の図とPR-AUCの値がかみ合っていない。
+- **`R2_Score()`の引数の順序が逆**: `R2_Score(y_pred, y_true)`の順だが、本文は`R2_Score(y_test, y_pred)`（0.513）。順序で値が変わることを確認（`MSE`・`RMSE`・`MAE`・`Accuracy`は対称なので順序の影響なし）。
+- `{MLmetrics}`はこのマシンに入っていなかったのでCRANからインストールした（1.1.3、2024-04-13公開、依存の`ROCR`・`gplots`も）。CRANには現存。
+- `docs/10_OLS_logisticのコピー.html`という古いコピーがgitで管理されている（コミット23eed0e「12 updated」で追加）。
+
+## 2026-12-01: 10_OLS_logistic.qmdに追加の修正（提案1〜12をすべて反映）
+
+1. **Positiveのクラスを「生存（yes）」に統一**: `Precision()`・`Recall()`・`Sensitivity()`・`Specificity()`に`positive = "yes"`を指定（PR曲線・ROC曲線のループも）。混同行列の前に「生存をPositive、死亡をNegativeとする」と明記し、`table()`は行が実測値・列が予測値で、`no`が先に並ぶため図と並び順が逆であることを説明。`{MLmetrics}`が既定では最初の水準をPositiveとすることも本文に注記。「いずれの指標も7~8割程度」は、インラインのRコードで正解率0.77・適合率0.78・再現率0.68を埋め込む文に変更。閾値0.7（Precision 0.94・Recall 0.48）と0.05（0.46・1）の結果の読み方を一文追加。PR曲線もyes基準になり、PR-AUC（0.836）と整合した。
+2. `R2_Score(y_test, y_pred)`→`R2_Score(y_pred, y_test)`（0.513→正しい値0.611）。`MAE()`も`(y_pred, y_test)`の順にそろえた。$R^2$の式の$\hat y$→$\hat y_i$。
+3. `stargazer`→`{modelsummary}`（`lm`・`glm`とも`stars = TRUE, gof_omit = "AIC|BIC|Log.Lik|RMSE"`）。`p_load()`も2箇所とも変更。
+4. `sample_frac(size = 0.8)`→`slice_sample(prop = 0.8)`（2箇所）。分割が変わり、テストRMSE 15036→14998、混同行列は97・18・30・65（元は97・18・30・64）。
+5. `ifelse()`→`if_else()`（すべて）。
+6. HTMLコメント2つ（ニュートン法の検算コード、オッズ比のコード）を削除。
+7. **「（参考）オッズ比による係数の解釈」を追加**: 係数は対数オッズの変化、`exp(coef(clf))`がオッズ比。`sexmale`のオッズ比0.08、`age`は0.969（1歳ごとに約3.1%低下）をインラインで埋め込み。
+8. **ニュートン法の説明を整理**: 日本語混じりの更新式を、勾配降下法$\hat\theta_{t+1} = \hat\theta_t - \eta\,\mathcal{L}'(\hat\theta_t)$（学習率$\eta$）に。ニュートン法は2次の導関数も使い、$\eta$の代わりに$1/\mathcal{L}''$を使っていると見なせることを追記。`glm()`の推定方法を「IRLS（ロジスティック回帰ではニュートン法と同じ計算）」に。
+9. 細かい修正: HousePricesのデータの説明（1987年7〜9月、カナダ・ウィンザー市、546件）、`price`は「（カナダドル）」、RMSEの「約1.5万の誤差」→「約1.5万カナダドル」。**変数の説明の誤り**も修正: `prefer`「都市の近くに立地」→「市内の人気のある地区に立地」（AERのヘルプ: preferred neighborhood of the city）、`fullbase`「地下室があるか」→「内装が仕上げられた地下室があるか」（full finished basement）。訓練誤差の説明を「真の誤差よりも小さめになりやすい（楽観的）」に。最後の`arrange(desc(p_pred))`に、ROC-AUCの解釈（ランダムに選んだ生存者と死亡者の予測確率の大小）とあわせて説明を追加。
+10. 参考文献: ISLR（第2版、2021年、Rのコード、PDF無料。第3章・第4章が対応。Python版（2023年）と第1版の日本語訳『Rによる統計的学習入門』にも言及）を追加し、Katagiri (2020)を第5〜9回と同じ書式に。
+11. **「（おまけ）Pythonで同様の作業を行う場合」を追加**: scikit-learn。データはRdatasetsのCSV（`AER/HousePrices.csv`、`carData/TitanicSurvival.csv`）、`pd.get_dummies(drop_first=True)`、`train_test_split(train_size=0.8, random_state=0)`、`LinearRegression`、`LogisticRegression(C=np.inf, max_iter=1000)`、評価指標の関数。scikit-learnの評価指標は(実測値, 予測値)の順でMLmetricsと逆であること、`average_precision_score()`はAPの式でMLmetricsの`PRAUC()`（ROCRの台形近似）と値が異なること、係数の標準誤差が欲しければstatsmodelsの`smf.logit()`を注記。
+    - **ハマりどころ**: scikit-learn 1.8以降、`LogisticRegression(penalty=None)`は非推奨の警告（1.10で削除予定）。正則化なしは`C=np.inf`で指定する（係数は`penalty=None`と同一を確認）。
+    - Python側の結果（scikit-learn 1.9.1）: 線形回帰のテストRMSE 15651、R² 0.609。ロジスティック回帰の正解率0.767、適合率0.671、再現率0.714、AP 0.756、ROC-AUC 0.832。掲載したコードを一時的なvenvで実行して確認し、venvは削除済み。
+12. `docs/10_OLS_logisticのコピー.html`（2019年ごろの古いコピー。コミット23eed0eで追加）を`git rm`で削除（index.htmlなどからのリンクはないことを確認）。
+
+## 2026-12-02: 作業の決まりごとをCLAUDE.mdにまとめた
+
+リモートで操作しているこのMacにアクセスできなくなっても、別のPCで作業を続けられるように、Claude Codeの「メモリ」（このMacの`~/.claude`にあり、同期されない）に入っていた作業の決まりごとを、リポジトリ直下の[CLAUDE.md](CLAUDE.md)にまとめた。CLAUDE.mdはClaude Codeがどのパソコンでも会話の最初に自動で読み込み、Dropboxで同期される。
+
+- 内容: プロジェクトの概要、qmd移行の手順と残りの回、追加の修正は番号つきで提案すること、講義の表記の規約、Pythonのおまけの作り方、レンダリング後のリンクの貼り方（リモートのときはDropboxのウェブ版のリンク）、commitに含めないファイル、pushの手順（GitHubアカウントの切り替え）、課題のメモ、Opusが向く作業では提案すること。
+- 公開リポジトリなので（GitHubのアカウント名などを含むため）、CLAUDE.mdは`.gitignore`に追加してgitの管理から外した（Dropboxでのみ共有）。
+- 新しい決まりごとはCLAUDE.mdに追記する、とCLAUDE.md自体に明記した。メモリには、このMacだけの事情（GitHubの認証の経緯）と、CLAUDE.mdを参照する旨だけを残した。
