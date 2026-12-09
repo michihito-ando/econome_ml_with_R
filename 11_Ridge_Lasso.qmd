@@ -1,0 +1,1031 @@
+---
+title: "Rで学ぶ計量経済学と機械学習 11<br> <br> 機械学習2：リッジ回帰とlasso"
+author: "安藤道人（立教大学）　三田匡能 (株式会社 GA technologies)"
+subtitle: "First version: 2019-06-21<br>This version: `r Sys.Date()`"
+format:
+  html:
+    css: R_style.css
+    embed-resources: true   # 画像などの埋め込み
+    # theme: cosmo
+    highlight-style: haddock     # Rスクリプトのハイライト形式
+    # code-fold: true       # Rコードの折りたたみ表示を設定
+    toc: true
+    toc-depth: 2           # 見出しの表示とその深さを指定
+    number-sections: true  # 見出しごとに番号を振る
+    # df-print: paged       # head()の出力をnotebook的なものに（tibbleと相性良）
+    fig-format: png
+    link-external-newwindow: true  # 外部リンクを新しいタブで開く
+    # 「サイト内リンク」とみなすドメインを明示的に指定。
+    # 指定しない場合はブラウザの現在地(window.location.host)から自動判定されるが、
+    # file://で直接開いたときはhostが空文字になり、結果的に全リンクが「サイト内」と
+    # 誤判定されて新しいタブで開かなくなってしまう。それを避けるための設定。
+    link-external-filter: '^(?:http:|https:)\/\/michihito-ando\.github\.io'
+editor_options:
+  chunk_output_type: console
+---
+
+```{r include = FALSE}
+knitr::opts_chunk$set(fig.align = 'center', message = F, warning = F,
+                      fig.height = 4, fig.width = 6)
+# 日本語のグラフ文字が文字化け（□）しないよう、フォントの代替表示に対応したraggで描画する
+knitr::opts_chunk$set(dev = "ragg_png")
+```
+
+$$
+% 定義
+\newcommand{\argmin}{\mathop{\rm arg~min}\limits}
+$$
+
+# 本講義の目的
+
+- 正則化
+- 交差検証
+- ハイパーパラメータ
+
+について学ぶ。
+
+
+# パッケージの読み込み
+
+今回の分析で使うパッケージを読み込む。
+
+```{r}
+pacman::p_load(tidyverse,
+               MLmetrics, # 予測精度の評価指標
+               patchwork, # グラフ結合用
+               glmnet) # lassoやリッジ回帰のライブラリ
+```
+
+
+
+# 汎化性能と過学習
+
+機械学習で行いたいことは学習に使用したデータのみへの予測精度を高めることではなく、学習に使用していない未知のデータに対しても高い予測精度をもつこと、すなわち**汎化性能**を高めることである。
+
+逆に、学習用データに対しての予測精度は高いものの、未知のデータに対する予測精度が低い（汎化性能が低い）予測モデルのことを**過学習**（overfitting）しているという。
+
+数値例を示そう。ある変数$\{x,y\}$について50個のデータが得られ、そのうち25個を学習用データにして予測モデルを作るとする。
+
+```{r}
+# seedを固定
+set.seed(11111)
+
+# データの生成
+n <- 50
+x <- 1:n * 1/n
+y <- 0.5 + 0.4*sin(2*pi*x) + rnorm(n = n, sd = 0.1)
+df <- tibble(y,
+             x,
+             x2 = x^2,
+             x3 = x^3,
+             x4 = x^4,
+             x5 = x^5,
+             x6 = x^6,
+             x7 = x^7,
+             x8 = x^8,
+             x9 = x^9)
+
+
+# データの分割
+# ID列を追加
+df <- df |> rownames_to_column("ID")
+
+# 50%を学習用データに
+train <- df |> slice_sample(prop = 0.5)
+
+# 学習用データに使っていないIDの行をテスト用データに
+test <- anti_join(df, train, by = "ID")
+
+# ID列の削除
+df <- df |> dplyr::select(-ID)
+train <- train |> dplyr::select(-ID)
+test <- test |> dplyr::select(-ID)
+```
+
+
+```{r, fig.width=5, fig.height=3.5}
+train |> ggplot(aes(x, y)) +
+  geom_point()
+```
+
+データは非線形な分布をしているため、以下のような多項式回帰をいくつか作って比較してみるとする。
+
+$$
+y = \beta_0 + \beta_1 x + \beta_2 x^2 + \cdots + \beta_p x^p + \varepsilon
+$$
+
+以下の図が次数をいくつか変えていった多項式回帰の回帰曲線である。
+
+
+```{r, fig.width=8}
+# plot
+plots <- list() # グラフを格納するリストを用意
+orders <- c(1, 2, 3, 5, 7, 9)  # 試していきたい多項式回帰の次数を用意
+for (i in 1:length(orders)) {
+  # 訓練データと訓練データにfitさせた多項式回帰のグラフを描き、plotsに格納する
+  plots[[i]] <- train |> ggplot(aes(x, y)) +
+    geom_point() +
+    geom_smooth(method = "lm", se = F,
+                formula = as.formula(str_c("y ~ poly(x, degree = ", orders[i], ")"))) +
+    labs(title = str_c(orders[i], "次多項式回帰"))
+}
+
+# patchworkのwrap_plots()を使って複数のグラフを3列に並べる
+wrap_plots(plots, ncol = 3)
+```
+
+次数の高いモデルのほうがデータの分布をよく近似する曲線を描いている。
+
+では次数が最も高い多項式回帰が最も良い汎化性能を持つのかというと、そうとは限らない。
+
+次数の異なる多項式回帰モデルごとに学習用データでの誤差とテストデータでの誤差を測ってみよう。
+
+```{r}
+# 次数pを1〜9まで変えながら学習・予測し、結果を1つのデータフレームにまとめる
+result <- map(1:9, \(p) {
+  reg <- lm(y ~ ., data = train[, 1:(p+1)]) # 学習（yと、xのp乗までの列を使う）
+  tibble(p,
+         train_error = RMSE(predict(reg, train), train$y), # trainへの予測誤差
+         test_error = RMSE(predict(reg, test), test$y))    # testへの予測誤差
+}) |>
+  list_rbind()
+
+result
+
+# ggplotで多項式回帰と誤差(RMSE)の関係を描画
+result |>
+  pivot_longer(-p, names_to = "key", values_to = "error") |>
+  ggplot(aes(x = p,
+             y = error,
+             color = key)) +
+  geom_point() +
+  geom_line(linewidth = 1) +
+  scale_x_continuous(breaks = c(1:9)) +
+  labs(color = "",
+       x = "多項式回帰の次数",
+       y = "誤差（RMSE）",
+       title = "モデルの複雑さと過学習")
+```
+
+多項式回帰の次数が高くなるほど学習用データへの予測誤差（train_error）は減少しているが、テストデータに対する予測誤差（test_error）は次数が`r result$p[which.min(result$test_error)]`のときに最小となり、それより次数が高くなると増加しており、過学習していることがわかる。
+
+次数が高い多項式回帰モデルは高い表現力をもつ複雑なモデルであるが、データに対して過剰に複雑なモデルを使用してしまうと過学習をおこすことになる。
+
+過学習を抑えたい場合に使われる手法の1つに**正則化**（regularization）という手法がある。以下では有名な正則化回帰である**リッジ回帰**と**lasso**について述べる。
+
+
+
+
+# リッジ回帰
+
+## リッジ回帰
+
+**リッジ回帰**（ridge regression）は推定するパラメータの二乗和がある値$R$を超えない範囲で推定するという制約条件の下で残差二乗和$\sum^n_{i=1}(y_i - \hat{y}_i)^2$（$\hat{y}_i$は予測値）を最小化するようなパラメータを推定する。
+
+$$
+\min_\beta \sum^n_{i=1}(y_i - \hat{y}_i)^2 ,\hspace{1em}
+\text{subject to }\sum_{j=1}^p \beta_j^2 \leq R
+$$
+
+このことについて、パラメータが2つ（$\beta_1, \beta_2$）の場合を例に最小二乗法による推定値（$(\hat{\beta}_1^{LS}, \hat{\beta}_2^{LS})$）とリッジ回帰による推定値（$(\hat{\beta}_1^{ridge}, \hat{\beta}_2^{ridge})$）を視覚的に比較したものが下の図である。説明変数が2つのデータを作り、残差二乗和や推定値を実際に計算して描いている（描画のコードは「図を描くコード」をクリックすると表示される）。
+
+```{r, fig.width=7, fig.height=3.6}
+#| code-fold: true
+#| code-summary: "図を描くコード"
+# 説明変数が2つのデータを作る
+# （後の分析の乱数に影響しないよう、withr::with_seed()でこの中だけseedを固定する）
+dat2 <- withr::with_seed(2019, {
+  x1 <- rnorm(100)
+  x2 <- 0.5 * x1 + rnorm(100)
+  y <- 0.5 * x1 + 1.2 * x2 + rnorm(100)
+  # 説明変数は標準化し、目的変数は平均を引いておく（切片を考えなくてよいようにする）
+  tibble(y = y - mean(y),
+         x1 = as.numeric(scale(x1)),
+         x2 = as.numeric(scale(x2)))
+})
+X2 <- as.matrix(dat2[, c("x1", "x2")])
+
+# 係数(b1, b2)のときの残差二乗和
+rss <- function(b1, b2) colSums((dat2$y - X2 %*% rbind(b1, b2))^2)
+
+# 最小二乗推定量
+b_ls <- solve(crossprod(X2), crossprod(X2, dat2$y))[, 1]
+
+# 制約付きの最小化：制約領域の境界上の点を細かく調べ、残差二乗和が最小の点を探す
+# （最小二乗推定量が制約領域の中にあれば、それがそのまま解になる）
+# r：リッジ回帰では円の半径（sqrt(R)）、lassoではひし形の頂点の座標（R）
+solve_constrained <- function(type, r) {
+  if (type == "ridge" && sum(b_ls^2) <= r^2) return(b_ls)
+  if (type == "lasso" && sum(abs(b_ls)) <= r) return(b_ls)
+  if (type == "ridge") {
+    th <- seq(-pi, pi, length.out = 100001)
+    cand <- cbind(r * cos(th), r * sin(th))          # 円周上の点
+  } else {
+    s <- seq(0, 1, length.out = 25001)
+    cand <- rbind(cbind(r * (1 - s), r * s),         # ひし形の4つの辺の上の点
+                  cbind(-r * s, r * (1 - s)),
+                  cbind(-r * (1 - s), -r * s),
+                  cbind(r * s, -r * (1 - s)))
+  }
+  cand[which.min(rss(cand[, 1], cand[, 2])), ]
+}
+
+# 等高線を描くための格子点
+lim <- c(-1.6, 2.0)
+grid2 <- expand_grid(b1 = seq(lim[1], lim[2], length.out = 301),
+                     b2 = seq(lim[1], lim[2], length.out = 301)) |>
+  mutate(rss = rss(b1, b2))
+rss_min <- rss(b_ls[1], b_ls[2])
+
+# 等高線・制約領域・推定値を描く関数
+plot_constraint <- function(type, r = NA, title = "", label = FALSE) {
+  b <- if (type == "ls") b_ls else solve_constrained(type, r)
+  d <- rss(b[1], b[2]) - rss_min
+  # 等高線の値（一番外側が推定値を通るようにする）
+  levels <- if (d < 1e-8) rss_min + c(5, 20, 45) else rss_min + d * c(0.11, 0.44, 1)
+  g <- ggplot() +
+    geom_hline(yintercept = 0, color = "grey40") +
+    geom_vline(xintercept = 0, color = "grey40")
+  if (type == "ridge") {  # 円
+    th <- seq(0, 2 * pi, length.out = 200)
+    g <- g + annotate("polygon", x = r * cos(th), y = r * sin(th),
+                      fill = "#4472C4", alpha = 0.2, color = "#4472C4")
+  }
+  if (type == "lasso") {  # ひし形
+    g <- g + annotate("polygon", x = c(r, 0, -r, 0), y = c(0, r, 0, -r),
+                      fill = "#4472C4", alpha = 0.2, color = "#4472C4")
+  }
+  g <- g +
+    geom_contour(data = grid2, aes(x = b1, y = b2, z = rss),
+                 breaks = levels, color = "#ED7D31") +
+    annotate("point", x = b_ls[1], y = b_ls[2], color = "#ED7D31", size = 2.5)
+  if (label) {
+    g <- g + annotate("label", x = b_ls[1] + 0.08, y = b_ls[2] + 0.12, hjust = 0,
+                      label = "最小二乗推定量", size = 3.2, color = "#ED7D31",
+                      fill = "white", linewidth = 0)
+  }
+  if (type != "ls") {
+    g <- g + annotate("point", x = b[1], y = b[2], color = "#4472C4", size = 2.5)
+    if (label) {
+      g <- g + annotate("label", x = b[1] - 0.08, y = b[2] + 0.12, hjust = 1,
+                        label = if_else(type == "ridge", "リッジ回帰の推定量", "lassoの推定量"),
+                        size = 3.2, color = "#4472C4", fill = "white", linewidth = 0)
+    }
+  }
+  g + coord_equal(xlim = lim, ylim = lim, expand = FALSE) +
+    labs(x = expression(beta[1]), y = expression(beta[2]), title = title) +
+    theme_bw()
+}
+
+# 最小二乗法とリッジ回帰
+plot_constraint("ls", title = "最小二乗法", label = TRUE) +
+  plot_constraint("ridge", r = 0.6, title = "リッジ回帰", label = TRUE)
+```
+
+残差二乗和は$(\beta_1, \beta_2)$の2次関数なので、縦軸に残差二乗和をとって立体的に描くと、お椀（放物面）のような形になり、その底の点が最小二乗推定量$(\hat{\beta}_1^{LS}, \hat{\beta}_2^{LS})$となる。図の楕円は、この放物面を真上から見たときの等高線（残差二乗和が等しい点を結んだ線）であり、中心の点（オレンジ）が最小二乗推定量、外側の楕円ほど残差二乗和が大きい。
+
+最小二乗法は採用するパラメータに制約が無いためパラメータ空間全体を使うことができる（左図）。
+
+リッジ回帰は制約条件を満たす範囲がパラメータ空間の原点を中心とする円（半径$\sqrt{R}$）になるため、円の領域の中で残差二乗和を最小化するパラメータを探索することになる（右図）。円の中で残差二乗和がもっとも小さくなるのは、楕円の等高線と円が接する点（青）であり、これがリッジ回帰の推定量となる。
+
+制約条件の$R$は円の大きさを表している。$R$を3通りに変えて描くと、次のようになる。
+
+```{r, fig.width=9, fig.height=3.4}
+#| code-fold: true
+#| code-summary: "図を描くコード"
+# 円の大きさを変えたリッジ回帰
+plot_constraint("ridge", r = 1.6, title = "制約が弱い（Rが大きい）") +
+  plot_constraint("ridge", r = 0.9, title = "制約が中程度") +
+  plot_constraint("ridge", r = 0.4, title = "制約が強い（Rが小さい）")
+```
+
+$R$が小さい（制約が強い）ほど、推定値は原点に向かって縮小される。なお、左図のように、最小二乗法で得られる推定量がリッジ回帰の円の中にある場合は、最小二乗推定量とリッジ回帰の推定量は同じものになる。
+
+
+書き方を変えると、リッジ回帰のパラメータの推定量（のベクトル）$\hat{\boldsymbol{\beta}}^{ridge}$は
+$$
+\hat{\boldsymbol{\beta}}^{ridge} = \argmin_{\boldsymbol{\beta}} \left\{\sum_{i=1}^n(y_i - \hat{y}_i)^2 + \lambda \sum_{j=1}^p \beta_j^2\right\}
+$$
+というものになる。
+
+最小二乗法の推定量は残差二乗和$\sum_{i=1}^n(y_i - \hat{y}_i)^2$を最小化するパラメータ
+$$
+\hat{\boldsymbol{\beta}}^{LS} = \argmin_{\boldsymbol{\beta}} \sum_{i=1}^n(y_i - \hat{y}_i)^2
+$$
+
+であった。リッジ回帰は残差二乗和に$\lambda \sum_{j=1}^p \beta_j^2$の項を加えたものを誤差関数とし、それを最小化している。
+
+$\lambda$は**正則化パラメータ**（regularization parameter）と呼ばれ、**正則化項**（regularization term）$\sum_{j=1}^p \beta_j^2$の影響の程度を調整するパラメータである。$\lambda$が大きいことは、上の制約条件の$R$が小さい（制約が強い）ことに対応する。
+
+$\lambda$は予測モデルによってデータから推定されるパラメータ$\beta_j$とは異なり、分析者が適切な値を指定する必要がある。こうした予測モデル外から設定する必要があるパラメータを**ハイパーパラメータ**（hyperparameter）という。
+
+## データの標準化
+
+変数の測定単位が異なる場合、回帰分析のパラメータ$\beta_j$も異なってくる。
+
+リッジ回帰は正則化項$\sum_{j=1}^p \beta_j^2$でパラメータの値に基づいて推定を行うため、正則化法を使用する際には各変数の測定単位の違いやパラメータ$\beta$の大きさの差をなくすために説明変数を**標準化**する必要がある。
+
+標準化とは、変数の平均を0、分散を1にすることであり、ある変数$x$の平均$\mu$と標準偏差$\sigma$を用いて
+
+$$
+z = \frac{x - \mu}{\sigma}
+$$
+
+のように変換することである。
+
+適当に乱数を生成して比較したものが次のグラフである。標準化すると、各変数の平均が0になるので分布の中心が原点$(0,0)$に移り、さらに各変数の標準偏差が1になるので散らばりの大きさもそろう。なお、平均を引く操作（$x - \mu$）だけを行うことを**中心化**という。標準化は、中心化したうえで標準偏差で割る操作である。
+
+```{r, echo=F, fig.height=3.5}
+# data
+x1 <- rnorm(n = 100, mean = 5, sd = 3)
+e <- rnorm(n = 100, mean = 5, sd = 6)
+X <- tibble(x1, x2 = 2*x1 + e)
+
+# plot
+g1 <- ggplot(X, aes(x = x1, y = x2)) +
+  geom_point() +
+  geom_vline(xintercept = 0) +
+  geom_hline(yintercept = 0) +
+  labs(title = "元のデータ")
+
+g2 <- ggplot(scale(X) |> data.frame(), aes(x = x1, y = x2)) +
+  geom_point()+
+  geom_vline(xintercept = 0)+
+  geom_hline(yintercept = 0)+
+  labs(title = "標準化後のデータ")
+
+
+# patchworkを使ってグラフ結合
+g1 + g2
+```
+
+
+Rでは`scale()`関数で標準化を行うことができる。
+
+
+## Rでの実践
+
+冒頭で作成したデータを用いて検証していく。
+
+リッジ回帰を実行する関数`glmnet()`では説明変数と目的変数を分ける必要があるので、あらかじめ分けておく。
+
+```{r}
+# glmnetは説明変数Xと目的変数yを別々に入れる必要があるので分ける
+
+# train
+X_train <- train |> select(-y) |> as.matrix() # as.matrix()でmatrix型のデータにする
+y_train <- train$y
+
+# test
+X_test <- test |> select(-y) |> as.matrix()
+y_test <- test$y
+```
+
+
+### glmnet関数
+
+`{glmnet}`パッケージの`glmnet()`関数で正則化回帰を行うことができる。
+
+`glmnet()`関数は以下のように書く。
+
+```r
+glmnet(x = X, y = y, lambda = 1, alpha = 0)
+```
+
+- `x`：説明変数。データフレームではなくmatrix型で指定する必要がある。
+    - 説明変数のみを含むデータフレームを`as.matrix()`関数に通せばよい
+- `y`：被説明変数（目的変数）。ベクトル型で指定する。
+- `lambda`：正則化パラメータ$\lambda$の値
+- `alpha`：モデルの指定。`alpha = 0`でリッジ回帰になる。
+
+なお、事前に説明変数の標準化を行うかどうかを指定する`standardize`という引数もあり、デフォルトでは`TRUE`になっているため自動的に標準化を行ってくれる。
+
+
+```{r}
+# 9次多項式でリッジ回帰
+reg_ridge <- glmnet(x = X_train, # 特徴量
+                    y = y_train, # 目的変数
+                    lambda = 0.1, # λ：任意の値
+                    alpha = 0) # alpha = 0でリッジ回帰
+
+# trainに対する予測精度
+y_train_pred <- predict(reg_ridge, X_train) # 予測
+train_error <- RMSE(y_train_pred, y_train) # 誤差
+train_error |> round(3) # 結果を表示
+
+# testに対する予測精度
+y_test_pred <- predict(reg_ridge, X_test) # 予測
+test_error <- RMSE(y_test_pred, y_test) # 誤差
+test_error |> round(3) # 結果を表示
+```
+
+学習用データに対する予測誤差（RMSE）は`r sprintf("%.3f", train_error)`、テストデータに対しては`r sprintf("%.3f", test_error)`となった。
+
+この結果は正則化パラメータ$\lambda$の値によって大きく変化する。次節では適切な$\lambda$の推定方法について述べる。
+
+# 交差検証とハイパーパラメータのチューニング
+
+## 交差検証
+
+**k-分割交差検証**（k-fold cross validation）とは予測精度の測り方の一つであり、
+
+1. データセットを$k$個（例えば5個や10個）のサブセットへ無作為に分割する
+2. $k-1$個のサブセットのデータで予測モデルを学習させる
+3. 残りの$1$個のサブセットのデータをテスト用に回して予測誤差を測る
+4. これを$k$回繰り返して予測誤差の平均値を使って予測性能を評価する
+
+という手順で予測精度を測定するものである。
+
+![](11_Lasso_Ridge.assets/1552223371123.png){width=60% fig-align="center"}
+
+これまではデータを学習用データ・テスト用データに2分割して予測性能を評価してきたが（この方法をホールドアウト法という）、
+交差検証は手元のデータすべてを学習とテストに使用できるため、データが少ない場合においてはホールドアウト法よりもよい予測性能の評価方法になる。
+
+$k$をサンプルサイズと同じにした場合、つまり1レコードだけをテストデータに回して残りの$n-1$レコードを訓練データにする交差検証を**1つ抜き交差検証**（leave-one-out cross validation: LOOCV）と呼ぶ。
+
+## cv.glmnet()関数によるハイパーパラメータの探索
+
+前節で述べたように、正則化パラメータ$\lambda$は**ハイパーパラメータ**であり、データから推定されるものではなく、学習に先立って分析者が設定する必要がある（機械学習の分野で単に**パラメータ**というと、係数$\beta_j$のように、データによって学習（推定）される対象を指す）。
+
+ハイパーパラメータの調整（tuning）は、ハイパーパラメータを変えて学習と予測精度の評価を行う実験を繰り返して最適値を探して調整していくことになる。
+
+`{glmnet}`パッケージには正則化パラメータ$\lambda$を少しずつ変えながら交差検証で予測性能を評価することにより良い予測性能を与える$\lambda$を推定するための関数`cv.glmnet()`があるため、簡単に調整を行うことができる（なお、`cv`=cross validation=交差検証である）。
+
+```{r}
+# ラムダを変えながら交差検証で誤差を評価
+ridge_cv <- cv.glmnet(x = X_train, # 説明変数
+                      y = y_train, # 目的変数
+                      nfolds = nrow(X_train), # 1つ抜き交差検証
+                      grouped = FALSE,
+                      lambda = seq(-14, -7, 0.1) |> exp(), # 探索する範囲を指定（任意）
+                      alpha = 0) # alpha = 0でリッジ回帰
+
+# ラムダと交差検証誤差のグラフ
+plot(ridge_cv)
+```
+
+`plot()`で$\lambda$を変えながら交差検証で誤差（MSE）を計算したときのグラフを見ることができる。赤い点はそれぞれの$\lambda$での交差検証のMSE、灰色のひげはその±1標準誤差の範囲である。図の上に並ぶ数字は、その$\lambda$で0でない係数の数である（リッジ回帰では係数がぴったり0になることはないので、すべて9になる）。2本の縦の破線は最適と考えられる$\lambda$の値を示しており、一方は交差検証でMSEが最小だった$\lambda$（`lambda.min`）、もう一方は「最小のMSE+その標準誤差」以下の範囲で最大の$\lambda$（`lambda.1se`）である。
+
+ただし、この図の横軸は$-\log(\lambda)$なので、**左に行くほど$\lambda$が大きい**。そのため、$\lambda$の大きい`lambda.1se`が左側の破線、`lambda.min`が右側の破線になる。（`{glmnet}`のバージョンが古い場合は横軸が$\log(\lambda)$になり、左右が逆になる。）
+
+どちらの破線がどちらかをわかりやすくするために、横軸を$\log(\lambda)$（右に行くほど$\lambda$が大きい）にして、`ggplot()`で描き直してみよう。`cv.glmnet()`の結果には、$\lambda$の候補（`lambda`）、交差検証のMSE（`cvm`）とその標準誤差（`cvsd`）、`lambda.min`と`lambda.1se`が入っているので、それらを使って描くことができる。
+
+```{r}
+#| code-fold: true
+#| code-summary: "図を描くコード"
+# cv.glmnet()の結果を、横軸log(λ)・破線にラベルつきで描く関数
+plot_cv <- function(cv_fit, title = NULL) {
+  df <- tibble(log_lambda = log(cv_fit$lambda),
+               mse = cv_fit$cvm,     # 交差検証のMSE
+               lower = cv_fit$cvlo,  # MSE - 標準誤差
+               upper = cv_fit$cvup)  # MSE + 標準誤差
+  # 1標準誤差ルールの基準（最小のMSE + その標準誤差）
+  i_min <- which(cv_fit$lambda == cv_fit$lambda.min)
+  threshold <- cv_fit$cvm[i_min] + cv_fit$cvsd[i_min]
+  # 2本の破線とラベル
+  lines <- tibble(log_lambda = log(c(cv_fit$lambda.min, cv_fit$lambda.1se)),
+                  label = c("lambda.min\n（MSEが最小）", "lambda.1se\n（1標準誤差ルール）"),
+                  color = c("steelblue", "darkorange"))
+  # ラベルの位置（右端に近い線のラベルは、線の左側に1段下げて置く）
+  x_range <- range(df$log_lambda)
+  y_range <- range(df$lower, df$upper)
+  near_right <- lines$log_lambda > x_range[2] - 0.3 * diff(x_range)
+  lines <- lines |>
+    mutate(hjust = if_else(row_number() == 1 | near_right, 1.05, -0.05),
+           y = if_else(row_number() == 2 & near_right,
+                       y_range[2] - 0.18 * diff(y_range), y_range[2]))
+
+  ggplot(df, aes(x = log_lambda, y = mse)) +
+    geom_errorbar(aes(ymin = lower, ymax = upper), color = "gray70", width = 0) +
+    geom_point(color = "firebrick", size = 1) +
+    geom_hline(yintercept = threshold, linetype = "dotted", color = "gray40") +
+    annotate("label", x = x_range[1], y = threshold, label = "最小のMSE＋その標準誤差",
+             hjust = 0, vjust = -0.3, size = 2.8, color = "gray30",
+             fill = "white", linewidth = 0) +
+    geom_vline(xintercept = lines$log_lambda, color = lines$color, linetype = "dashed") +
+    annotate("label", x = lines$log_lambda, y = lines$y, label = lines$label,
+             color = lines$color, fill = "white", linewidth = 0, size = 3,
+             hjust = lines$hjust, vjust = 1) +
+    labs(x = expression(log(lambda) ~ "（右に行くほどλが大きい）"),
+         y = "交差検証のMSE", title = title) +
+    theme_bw()
+}
+
+plot_cv(ridge_cv, title = "リッジ回帰")
+```
+
+右に行くほど$\lambda$が大きく（正則化が強く）なり、$\lambda$が大きすぎると交差検証のMSEが大きくなっていく。`lambda.1se`は、点線（最小のMSE＋その標準誤差）を下回る範囲で、最も右にある（$\lambda$が最大の）点である。
+
+（`lambda.1se`を選択するというのは、交差検証のMSEが小さい中でもできるだけ$\lambda$が大きい（正則化項の影響が大きい）モデルを採用して過学習を回避しようとする$\lambda$の選択方法である。これは**1標準誤差ルール**（one standard error rule）と呼ばれる。）
+
+
+## 推定値
+
+`coef()`関数で推定されたパラメータを見ることができる。その際に`s = "lambda.min"`と指定することで交差検証でMSEが最小だった$\lambda$にアクセスできる。
+
+```{r}
+# 誤差(MSE)を最小にしたラムダを採択したときの係数推定値
+coef(ridge_cv, s = "lambda.min") |> round(3)
+
+# (参考)MSE+1SEの中で最大のラムダを採用したときの係数推定値
+coef(ridge_cv, s = "lambda.1se") |> round(3)
+```
+
+
+## 予測精度
+
+続いて予測精度を評価してみる。
+
+`predict()`でも同様に`s = "lambda.min"`と指定することで、誤差を最小化していた$\lambda$を採用したときの予測値を算出できる。
+
+```{r}
+# trainに対する予測精度
+y_train_pred <- predict(ridge_cv,
+                        X_train,
+                        s = "lambda.min") # 予測
+
+train_error <- RMSE(y_train_pred, y_train) # 誤差
+train_error |> round(3)
+
+# testに対する予測精度
+y_test_pred <- predict(ridge_cv,
+                       X_test,
+                       s = "lambda.min") # 予測
+
+test_error <- RMSE(y_test_pred, y_test) # 誤差
+test_error |> round(3)
+```
+
+```{r, echo=F}
+# 後で使うので格納
+y_test_pred_ridge <- y_test_pred
+y_train_pred_ridge <- y_train_pred
+```
+
+
+学習用データに対する予測誤差（RMSE）は`r sprintf("%.3f", train_error)`、テストデータに対しては`r sprintf("%.3f", test_error)`となった。
+
+リッジ回帰でなく最小二乗法で9次多項式回帰を推定した際のテストデータに対する誤差が`r sprintf("%.3f", result$test_error[result$p == 9])`であったのと比べると、過学習が抑制されている。
+
+テスト用データに対する予測値のグラフをみても、最小二乗法（OLS）は（学習用データに対してぴったり予測するように過学習しているため）極端に外している値があるのに対し、リッジ回帰（Ridge）は9次多項式回帰であっても穏当な誤差になっている様子がみられる。
+
+
+```{r}
+# testへの9次多項式OLS
+reg_ols <- lm(y ~ ., train)
+y_test_pred_ols <- predict(reg_ols, test)
+
+# data
+data_for_plot <- tibble(x = test$x,
+                        y = test$y,
+                        OLS = y_test_pred_ols,
+                        Ridge = c(y_test_pred))
+
+# long形式に変換
+data_for_plot <- data_for_plot |>
+  pivot_longer(OLS:Ridge,
+               names_to = "model",
+               values_to = "value")
+
+# plot
+data_for_plot |> ggplot(aes(x = x,
+                            y = value,
+                            color = model)) +
+  geom_point(aes(x = x,
+                 y = y),
+             size = 1.5,
+             color = "black") +
+  geom_line(linewidth = 1.5, alpha = 0.5) +
+  geom_point(size = 2, alpha = 0.5) +
+  scale_color_brewer(palette = "Set1")+
+  labs(title = "9次多項式回帰によるtestデータに対する予測",
+       y = "y and predicted y")
+```
+
+
+# lasso
+
+## 特徴量選択
+
+本資料の序盤で述べた多項式回帰の例のように、無駄な説明変数が多く過度に複雑なモデルは過学習を起こしやすい。
+
+
+```{r, fig.width=5, fig.height=3, echo=F}
+result |>
+  pivot_longer(-p, names_to = "key", values_to = "error") |>
+  ggplot(aes(x = p,
+             y = error,
+             color = key)) +
+  geom_point() +
+  geom_line(linewidth = 1) +
+  scale_x_continuous(breaks = c(1:9))+
+  labs(color = "",
+       x = "多項式回帰の次数",
+       y = "誤差（RMSE）",
+       title = "モデルの複雑さと過学習（再掲）")
+```
+
+より良い予測モデルを構築するには、適切な説明変数（機械学習の分野では**特徴量** featureとも呼ばれる）を投入する必要がある。
+
+そのためのプロセスは**特徴量エンジニアリング**（feature engineering）と呼ばれ、次の作業から構成される。
+
+- **特徴量選択**（feature selection）：既存の特徴量から予測モデルの構築に役立つ特徴量を選択する。
+- **特徴量抽出**（feature extraction）：既存の特徴量を組み合わせて、より役に立つ1つの特徴量を生み出す。
+- 新しいデータの収集による特徴量の追加
+
+次節で紹介するlassoは特徴量エンジニアリングのうち**特徴量選択**をデータから自動的に行うことができる手法である。
+
+
+## lasso
+
+**lasso**（least absolute shrinkage and selection operator）は
+$$
+\min_\beta \sum^n_{i=1}(y_i - \hat{y}_i)^2 ,\hspace{1em}
+\text{subject to }\sum_{j=1}^p |\beta_j| \leq R
+$$
+
+の制約付き最小化問題の解によってパラメータを推定するもので、そのパラメータは
+
+$$
+\hat{\boldsymbol{\beta}}^{lasso} = \argmin_{\boldsymbol{\beta}} \left\{\sum_{i=1}^n(y_i - \hat{y}_i)^2 + \lambda \sum_{j=1}^p |\beta_j|\right\}
+$$
+
+となる。上記の式は、リッジ回帰のものと非常に似ているが、正則化項が$\sum_{j=1}^p \beta_j^2$ではなく$\sum_{j=1}^p |\beta_j|$である点が異なっている。なお、前者を$L_2$正則化、後者を$L_1$正則化と呼ぶ。
+
+最小二乗法による推定値（$(\hat{\beta}_1^{LS}, \hat{\beta}_2^{LS})$）とlassoによる推定値（$(\hat{\beta}_1^{lasso}, \hat{\beta}_2^{lasso})$）を視覚的に比較したものが下の図である（リッジ回帰の図と同じデータ）。
+
+```{r, fig.width=7, fig.height=3.6}
+#| code-fold: true
+#| code-summary: "図を描くコード"
+# 最小二乗法とlasso（関数はリッジ回帰の図で定義したもの）
+plot_constraint("ls", title = "最小二乗法", label = TRUE) +
+  plot_constraint("lasso", r = 0.6, title = "lasso", label = TRUE)
+```
+
+lassoの制約条件を満たす推定量はパラメータ空間の原点を中心にしたひし形の領域になる（右図）。
+
+もし最小二乗推定量$(\hat{\beta}_1^{LS}, \hat{\beta}_2^{LS})$がlassoのひし形の制約領域の外にある場合、制約領域内で残差二乗和を最小化するパラメータがlassoの推定量となるため、残差二乗和の等高線の楕円とlassoのひし形の領域が接する点がlassoの推定量となる。残差二乗和の等高線の形状によっては、右図のようにひし形の角で接し、lassoの推定量が$(0, \hat{\beta}_2^{lasso})$のように一部のパラメータが0と推定される。
+
+0と推定されたパラメータに対応する説明変数は目的変数に寄与しないと解釈することができ、特徴量の選択が行われたモデルを得ることができる。リッジ回帰はパラメータを縮小するものの、ぴったり0に縮小することはない。パラメータをぴったり0に推定することで特徴量選択を行うことができるのはlassoの長所である。
+
+なお、正則化パラメータ$\lambda$を大きくすると0と推定されるパラメータの数が多くなり、$\lambda$を小さくすると0と推定されるパラメータの数は少なくなる。
+
+リッジ回帰と同様に、$R$を3通りに変えて描くと次のようになる。
+
+```{r, fig.width=9, fig.height=3.4}
+#| code-fold: true
+#| code-summary: "図を描くコード"
+# ひし形の大きさを変えたlasso
+plot_constraint("lasso", r = 1.6, title = "制約が弱い（Rが大きい）") +
+  plot_constraint("lasso", r = 0.9, title = "制約が中程度") +
+  plot_constraint("lasso", r = 0.4, title = "制約が強い（Rが小さい）")
+```
+
+$R$が大きいうちは楕円とひし形が辺で接するので、$\hat{\beta}_1^{lasso}$は0にならない（左から順に`r sprintf("%.2f", solve_constrained("lasso", 1.6)[1])`、`r sprintf("%.2f", solve_constrained("lasso", 0.9)[1])`）。しかし$R$が小さくなると角で接するようになり、$\hat{\beta}_1^{lasso}$がぴったり0になる（右図）。一方、リッジ回帰の円には角がないので、$R$を小さくしても係数がぴったり0になることはない。
+
+
+## Rでの実践
+
+リッジ回帰のときと同じデータ（$x$の9次多項式のデータ）でlassoを実行してみよう。
+
+
+`glmnet()`関数で引数に`alpha = 1`と指定すればlassoを実行できる。
+
+まず`cv.glmnet()`関数で適切な$\lambda$を推定する。
+
+```{r}
+# ラムダを変えながら交差検証で誤差を評価
+lasso_cv <- cv.glmnet(x = X_train, # 特徴量
+                      y = y_train, # 目的変数
+                      nfolds = nrow(X_train), # 1つ抜き交差検証
+                      grouped = FALSE,
+                      lambda = seq(-20, 0, 0.5) |> exp(), # 探索する範囲を指定（任意）
+                      alpha = 1) # alpha = 1でlasso
+
+# ラムダと交差検証MSEのグラフ
+plot(lasso_cv)
+```
+
+リッジ回帰の場合と違って、図の上の数字（0でない係数の数）は、$\lambda$が大きくなるにつれて（左に行くにつれて）減っていく。
+
+リッジ回帰のときと同じように、横軸を$\log(\lambda)$にして描き直すと次のようになる（`plot_cv()`はリッジ回帰の節で定義した関数）。lassoでは$\lambda$が大きすぎると、ほとんどの係数が0になってしまうため、交差検証のMSEが大きくなる。
+
+```{r}
+plot_cv(lasso_cv, title = "lasso")
+```
+
+推定されたパラメータを確認する。
+
+```{r}
+# 誤差(MSE)を最小にしたラムダを採択したときの係数推定値
+coef(lasso_cv, s = "lambda.min") |> round(3)
+```
+
+いくつかのパラメータはぴったり0と推定されたため説明変数として採用されなかったことが`.`で示されている。
+
+### （参考）解のパス{.unnumbered}
+
+$\lambda$の値を変えたときに係数の推定値がどのように変わるか（**解のパス**（solution path）と呼ばれる）を、リッジ回帰とlassoで比べてみよう。`glmnet()`で`lambda`を指定しなければ、さまざまな$\lambda$の値で推定が行われ、`plot()`で解のパスを描くことができる。
+
+```{r, fig.width=9, fig.height=4.5}
+# λを指定せずに推定（λの候補は自動で設定される）
+ridge_path <- glmnet(x = X_train, y = y_train, alpha = 0) # リッジ回帰
+lasso_path <- glmnet(x = X_train, y = y_train, alpha = 1) # lasso
+
+# 解のパスを左右に並べて描画（横軸は-log(λ)、縦軸は係数の推定値）
+par(mfrow = c(1, 2))
+plot(ridge_path, xvar = "lambda")
+title("リッジ回帰", line = 2.5)
+plot(lasso_path, xvar = "lambda")
+title("lasso", line = 2.5)
+par(mfrow = c(1, 1))
+```
+
+1本1本の線がそれぞれの係数の推定値、図の上の数字は0でない係数の数である。横軸は$-\log(\lambda)$なので、**左に行くほど$\lambda$が大きく**（正則化が強く）、係数は0に向かって縮小される。（`{glmnet}`のバージョンが古い場合は横軸が$\log(\lambda)$になり、左右が逆になる。）リッジ回帰では係数は0に近づくだけで0でない係数の数は9のまま変わらないのに対し、lassoでは$\lambda$が大きくなるにつれて（左に行くにつれて）係数が次々にぴったり0になり、使われる説明変数が減っていく様子がわかる。
+
+```{r}
+# (参考) MSE + 1SEの中で最大のラムダを採用したときの係数推定値
+coef(lasso_cv, s = "lambda.1se") |> round(3)
+```
+
+
+```{r}
+# trainに対する予測精度
+y_train_pred <- predict(lasso_cv,
+                        X_train,
+                        s = "lambda.min") # 予測
+
+train_error <- RMSE(y_train_pred, y_train) # 誤差
+train_error |> round(3)
+
+# testに対する予測精度
+y_test_pred <- predict(lasso_cv,
+                       X_test,
+                       s = "lambda.min") # 予測
+
+test_error <- RMSE(y_test_pred, y_test) # 誤差
+test_error |> round(3)
+```
+
+学習用データに対する予測誤差（RMSE）は`r sprintf("%.3f", train_error)`、テストデータに対しては`r sprintf("%.3f", test_error)`となった。
+
+最小二乗法で9次多項式回帰を推定した際のテストデータに対する誤差が`r sprintf("%.3f", result$test_error[result$p == 9])`であったのと比べると、過学習が抑制されており、よりよい予測モデルになっている。
+
+
+# まとめ
+
+## 推定量
+
+最小二乗法は残差二乗和$\sum_{i=1}^n(y_i - \hat{y}_i)^2$という誤差関数を最小化するパラメータ$\hat{\boldsymbol{\beta}}^{LS}$を採用するというものだった。
+
+$$
+\hat{\boldsymbol{\beta}}^{LS} = \argmin_{\boldsymbol{\beta}} \sum_{i=1}^n(y_i - \hat{y}_i)^2
+$$
+
+リッジ回帰は残差二乗和に$\lambda \sum_{j=1}^p \beta_j^2$を加えた誤差関数を最小化するパラメータ$\hat{\boldsymbol{\beta}}^{ridge}$を採用するというものだった。
+
+$$
+\hat{\boldsymbol{\beta}}^{ridge} = \argmin_{\boldsymbol{\beta}} \left\{\sum_{i=1}^n(y_i - \hat{y}_i)^2 + \lambda \sum_{j=1}^p \beta_j^2\right\}
+$$
+
+lassoは残差二乗和に$\lambda \sum_{j=1}^p |\beta_j|$を加えた誤差関数を最小化するパラメータ$\hat{\boldsymbol{\beta}}^{lasso}$を採用するというものだった。
+
+$$
+\hat{\boldsymbol{\beta}}^{lasso} = \argmin_{\boldsymbol{\beta}} \left\{\sum_{i=1}^n(y_i - \hat{y}_i)^2 + \lambda \sum_{j=1}^p |\beta_j|\right\}
+$$
+
+
+## 推定結果
+
+今回、例として使用した9次多項式回帰モデルでは、次のような推定結果になった。
+
+
+まず、最小二乗法、リッジ回帰、lassoで推定されたパラメータは次のようになった。
+
+```{r, echo=F}
+coef_df <- cbind(OLS = coef(reg_ols) |> round(3),
+                 Ridge = coef(ridge_cv, s = "lambda.min") |>
+                   as.matrix() |> round(3),
+                 Lasso = coef(lasso_cv, s = "lambda.min") |>
+                   as.matrix() |> round(3)) |>
+  as.data.frame()
+
+colnames(coef_df) <- c("OLS","Ridge","Lasso")
+
+knitr::kable(coef_df)
+```
+
+テスト用データに対する予測値は次のようになった。
+
+```{r, echo=F}
+# 予測値のオブジェクト名を一応変えておく
+y_test_pred_lasso <- y_test_pred
+
+# data
+data_for_plot <- tibble(x = test$x,
+                        y = test$y,
+                        OLS = y_test_pred_ols,
+                        Ridge = c(y_test_pred_ridge),
+                        Lasso = c(y_test_pred_lasso))
+# long形式に変換
+data_for_plot <- data_for_plot |> pivot_longer(OLS:Lasso,
+                                               names_to = "model",
+                                               values_to = "value")
+
+## 順番を指定
+data_for_plot$model <- factor(data_for_plot$model,
+                              levels = unique(data_for_plot$model))
+
+# plot
+data_for_plot |> ggplot(aes(x = x,
+                            y = value,
+                            color = model)) +
+  geom_point(aes(x = x,
+                 y = y),
+             size = 1.5,
+             color = "black") +
+  geom_line(linewidth = 1.5, alpha = 0.5) +
+  geom_point(size = 2, alpha = 0.5) +
+  scale_color_brewer(palette = "Set1") +
+  labs(title = "9次多項式回帰によるtestデータに対する予測",
+       y = "y and predicted y")
+```
+
+その予測誤差（RMSEで測ったもの）は次のようになった。
+
+```{r, echo=F}
+error_df <- data.frame(OLS = RMSE(y_test_pred_ols, y_test),
+                       Ridge = RMSE(y_test_pred_ridge, y_test),
+                       Lasso = RMSE(y_test_pred_lasso, y_test)) |> round(3)
+rownames(error_df) <- "RMSE"
+knitr::kable(error_df)
+```
+
+
+
+# （参考）エラスティックネット
+
+リッジ回帰とlassoを結合したエラスティックネット（elastic net）というアルゴリズムも存在する。
+
+$$
+\hat{\boldsymbol{\beta}}^{EN} = \argmin_{\boldsymbol{\beta}} \left\{
+\frac{1}{2n} \sum_{i=1}^n(y_i - \hat{y}_i)^2
++ \lambda \sum_{j=1}^p
+\left ( \alpha |\beta_j|  + \frac{1-\alpha}{2} \beta_j^2 \right )
+\right\}
+$$
+
+$\alpha$（$0 \leq \alpha \leq 1$）はlassoとリッジ回帰のどちらに重きを置くかのウェイトで、これもハイパーパラメータである。$\alpha = 1$のときはlasso、$\alpha = 0$のときはリッジ回帰になる。
+
+実は`glmnet()`はエラスティックネットの関数であり、`glmnet()`を実行するときに、「リッジ回帰なら`alpha = 0`」「lassoなら`alpha = 1`」と指定していたのがこの$\alpha$にあたる。
+
+なお、`glmnet()`は上の式のように、残差二乗和をサンプルサイズの2倍（$2n$）で割ったものに正則化項を加えた誤差関数を最小化している（リッジ回帰の正則化項にも$\frac{1}{2}$がかかる）。そのため、本資料のリッジ回帰やlassoの式とは$\lambda$の尺度が異なるが、交差検証で$\lambda$を選ぶ限り、この違いは気にしなくてよい。
+
+
+
+```{r}
+# Elastic Net
+
+# ラムダを変えながら交差検証で誤差を評価
+EN_cv <- cv.glmnet(x = X_train, # 特徴量
+                   y = y_train, # 目的変数
+                   alpha = 0.35) # 任意のα
+
+# testに対する予測精度
+y_test_pred <- predict(EN_cv, X_test, s = "lambda.min") # 予測
+test_error <- RMSE(y_test_pred, y_test) # 誤差
+test_error |> round(3)
+```
+
+ここでは`lambda`と`nfolds`を指定していないので、$\lambda$の候補は自動で設定され、10分割交差検証で$\lambda$が選ばれている。テストデータに対する予測誤差（RMSE）は`r sprintf("%.3f", test_error)`となり、リッジ回帰（`r sprintf("%.3f", error_df$Ridge)`）やlasso（`r sprintf("%.3f", error_df$Lasso)`）と同程度である。今回のデータでは、どの正則化回帰も最小二乗法（`r sprintf("%.3f", error_df$OLS)`）より大幅に予測誤差が小さくなっている。
+
+# 参考文献
+
+機械学習の教科書はたくさん出版されており、ウェブ上の解説も多い。各自いろいろ調べて、自分の関心やニーズに合うものを探してほしい。
+
+- **Gareth James, Daniela Witten, Trevor Hastie and Robert Tibshirani (2021) [An Introduction to Statistical Learning: with Applications in R](https://www.statlearning.com/)**（第2版、Springer、PDF版は無料、英語）
+    - 機械学習（統計的学習）の定番の入門書。第5章（交差検証）と第6章（リッジ回帰とlasso）が本講義の内容と対応している。Rのコードつき。
+    - 同じサイトで、Pythonのコードを用いた版（*An Introduction to Statistical Learning: with Applications in Python*、2023年）も無料で公開されている。また、第1版には日本語訳（『[Rによる統計的学習入門](https://www.asakura.co.jp/books/isbn/978-4-254-12224-4/)』朝倉書店、2018年）がある。
+
+- **Trevor Hastie, Robert Tibshirani and Jerome Friedman (2009) [The Elements of Statistical Learning: Data Mining, Inference, and Prediction](https://hastie.su.domains/ElemStatLearn/)**（第2版、Springer、PDF版は無料、英語）
+    - 上の本の上級版にあたる本。第3章（3.4節でリッジ回帰とlasso）と第7章（7.10節で交差検証）が本講義の内容と対応している。
+    - 日本語訳（『[統計的学習の基礎：データマイニング・推論・予測](https://www.kyoritsu-pub.co.jp/book/b10004471.html)』共立出版、2014年）がある。
+
+- **Trevor Hastie, Robert Tibshirani and Martin Wainwright (2015) [Statistical Learning with Sparsity: The Lasso and Generalizations](https://hastie.su.domains/StatLearnSparsity/)**（CRC Press、PDF版は無料、英語）
+    - lassoとその発展的な手法について詳しく解説した本。著者には`{glmnet}`パッケージの開発者も含まれている。
+
+- **川野秀一・松井秀俊・廣瀬慧（2018）『[スパース推定法による統計モデリング](https://www.kyoritsu-pub.co.jp/book/b10003918.html)』**（共立出版、日本語）
+    - lassoをはじめとするスパース推定（多くのパラメータを0と推定する方法）の日本語の解説書。
+
+- **岩波データサイエンス刊行委員会編（2017）『[岩波データサイエンス Vol.5 スパースモデリングと多変量データ解析](https://www.iwanami.co.jp/book/b280246.html)』**（岩波書店、日本語）
+    - スパースモデリング（lassoなど）の特集を含む。
+
+
+# （おまけ）Pythonで同様の作業を行う場合
+
+本講義の演習はRで行うが、参考として、ここまで学んだ内容に対応するPythonのコードを簡単に紹介する。前回と同じく、機械学習のパッケージ**scikit-learn**（`sklearn`）を使う。
+
+```python
+# ターミナル上で実行（Rのinstall.packages()に相当）
+# pip install numpy pandas scikit-learn
+```
+
+```python
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split, LeaveOneOut
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import make_pipeline
+from sklearn.linear_model import LinearRegression, Ridge, RidgeCV, LassoCV, ElasticNetCV
+from sklearn.metrics import root_mean_squared_error
+```
+
+## データの生成と多項式回帰
+
+本文と同じように、$x$の1〜9乗を説明変数とするデータを作り、半分を学習用データ、残り半分をテスト用データに分割する（乱数が異なるので、データや結果の値はRとは異なる）。
+
+```python
+rng = np.random.default_rng(11111)  # 乱数のseedを固定
+
+n = 50
+x = np.arange(1, n + 1) / n
+y = 0.5 + 0.4 * np.sin(2 * np.pi * x) + rng.normal(scale=0.1, size=n)
+
+# xの1〜9乗を列にもつデータフレーム
+X = pd.DataFrame({f"x{k}": x**k for k in range(1, 10)})
+
+# 50%を学習用データ、50%をテスト用データに分割
+X_train, X_test, y_train, y_test = train_test_split(X, y, train_size=0.5, random_state=0)
+```
+
+```python
+# 次数を変えながら学習・予測
+rows = []
+for p in range(1, 10):
+    cols = X.columns[:p]  # x1〜xpの列を使う
+    reg = LinearRegression().fit(X_train[cols], y_train)
+    rows.append({
+        "p": p,
+        "train_error": root_mean_squared_error(y_train, reg.predict(X_train[cols])),
+        "test_error": root_mean_squared_error(y_test, reg.predict(X_test[cols])),
+    })
+result = pd.DataFrame(rows)
+result
+```
+
+## リッジ回帰・lasso・エラスティックネット
+
+scikit-learnの正則化回帰は、`{glmnet}`と違って**説明変数を自動では標準化しない**。そこで、`make_pipeline()`を使って「標準化（`StandardScaler()`）→ 回帰」という一連の処理を1つのモデルとしてまとめる。
+
+また、**引数の名前がRの`{glmnet}`とは異なる**ので注意が必要である。scikit-learnでは、正則化パラメータ$\lambda$を`alpha`と呼び、リッジ回帰とlassoのウェイト（`{glmnet}`の`alpha`）を`l1_ratio`と呼ぶ。なお、誤差関数の定義（残差二乗和をサンプルサイズで割るかどうかなど）もパッケージによって少しずつ異なるので、同じ$\lambda$の値でも結果は一致しない。
+
+```python
+# λを固定したリッジ回帰（scikit-learnではλをalphaと呼ぶ）
+ridge = make_pipeline(StandardScaler(), Ridge(alpha=0.1)).fit(X_train, y_train)
+print("test_error:", root_mean_squared_error(y_test, ridge.predict(X_test)))
+```
+
+`RidgeCV()`や`LassoCV()`を使うと、`cv.glmnet()`と同じように、交差検証で$\lambda$を選ぶことができる。`cv=LeaveOneOut()`とすれば1つ抜き交差検証になる。（なお、lassoで$\lambda$の候補に極端に小さい値を含めると、計算が収束しないという警告（`ConvergenceWarning`）が多数表示されるので、ここでは`LassoCV()`が自動で設定する候補を使う。）
+
+```python
+# 交差検証でλを選ぶリッジ回帰（RidgeCV()は初期設定で1つ抜き交差検証を行う）
+ridge_cv = make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(-6, 2, 200)))
+ridge_cv.fit(X_train, y_train)
+
+# 交差検証でλを選ぶlasso（1つ抜き交差検証。λの候補は自動で設定される）
+lasso_cv = make_pipeline(StandardScaler(),
+                         LassoCV(cv=LeaveOneOut(), max_iter=100000))
+lasso_cv.fit(X_train, y_train)
+
+# 交差検証でλを選ぶエラスティックネット（l1_ratioがglmnetのalphaにあたる。10分割交差検証）
+en_cv = make_pipeline(StandardScaler(),
+                      ElasticNetCV(l1_ratio=0.35, cv=10, max_iter=100000))
+en_cv.fit(X_train, y_train)
+
+# 選ばれたλ
+print("Ridge:", ridge_cv[-1].alpha_)
+print("Lasso:", lasso_cv[-1].alpha_)
+print("Elastic Net:", en_cv[-1].alpha_)
+```
+
+```python
+# 係数の比較（標準化した説明変数に対する係数）
+ols = make_pipeline(StandardScaler(), LinearRegression()).fit(X_train, y_train)
+pd.DataFrame({
+    "OLS": ols[-1].coef_,
+    "Ridge": ridge_cv[-1].coef_,
+    "Lasso": lasso_cv[-1].coef_,
+}, index=X.columns).round(3)
+```
+
+lassoでは、いくつかの係数がぴったり0と推定されていることが確認できる。なお、ここで表示しているのは標準化した説明変数に対する係数なので、元の尺度の係数を表示する`coef()`の結果とは値が異なる。
+
+```python
+# テスト用データに対する予測誤差（RMSE）
+pd.Series({
+    "OLS": root_mean_squared_error(y_test, ols.predict(X_test)),
+    "Ridge": root_mean_squared_error(y_test, ridge_cv.predict(X_test)),
+    "Lasso": root_mean_squared_error(y_test, lasso_cv.predict(X_test)),
+    "Elastic Net": root_mean_squared_error(y_test, en_cv.predict(X_test)),
+}).round(3)
+```
