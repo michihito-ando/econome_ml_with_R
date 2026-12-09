@@ -29,6 +29,8 @@ knitr::opts_chunk$set(fig.align = 'center', message = F, warning = F,
                       fig.height = 4, fig.width = 6)
 # 日本語のグラフ文字が文字化け（□）しないよう、フォントの代替表示に対応したraggで描画する
 knitr::opts_chunk$set(dev = "ragg_png")
+# 図を高解像度（2倍）で作り、表示も少し大きくする（表示の幅 = fig.width × dpi ピクセル）
+knitr::opts_chunk$set(dpi = 120, fig.retina = 2)
 ```
 
 $$
@@ -905,7 +907,7 @@ test_error |> round(3)
 
 - **Gareth James, Daniela Witten, Trevor Hastie and Robert Tibshirani (2021) [An Introduction to Statistical Learning: with Applications in R](https://www.statlearning.com/)**（第2版、Springer、PDF版は無料、英語）
     - 機械学習（統計的学習）の定番の入門書。第5章（交差検証）と第6章（リッジ回帰とlasso）が本講義の内容と対応している。Rのコードつき。
-    - 同じサイトで、Pythonのコードを用いた版（*An Introduction to Statistical Learning: with Applications in Python*、2023年）も無料で公開されている。また、第1版には日本語訳（『[Rによる統計的学習入門](https://www.asakura.co.jp/books/isbn/978-4-254-12224-4/)』朝倉書店、2018年）がある。
+    - Pythonのコードを用いた版（[*An Introduction to Statistical Learning: with Applications in Python*](https://link.springer.com/book/10.1007/978-3-031-38747-0)、2023年）もあり、PDF版は同じサイトで無料で公開されている。この版の演習で使うPythonのパッケージ[ISLP](https://intro-stat-learning.github.io/ISLP/)も公開されている。また、第1版には日本語訳（『[Rによる統計的学習入門](https://www.asakura.co.jp/books/isbn/978-4-254-12224-4/)』朝倉書店、2018年）がある。
 
 - **Trevor Hastie, Robert Tibshirani and Jerome Friedman (2009) [The Elements of Statistical Learning: Data Mining, Inference, and Prediction](https://hastie.su.domains/ElemStatLearn/)**（第2版、Springer、PDF版は無料、英語）
     - 上の本の上級版にあたる本。第3章（3.4節でリッジ回帰とlasso）と第7章（7.10節で交差検証）が本講義の内容と対応している。
@@ -919,6 +921,9 @@ test_error |> round(3)
 
 - **岩波データサイエンス刊行委員会編（2017）『[岩波データサイエンス Vol.5 スパースモデリングと多変量データ解析](https://www.iwanami.co.jp/book/b280246.html)』**（岩波書店、日本語）
     - スパースモデリング（lassoなど）の特集を含む。
+
+- **Trevor Hastie, Junyang Qian and Kenneth Tay [An Introduction to `glmnet`](https://glmnet.stanford.edu/articles/glmnet.html)**（`{glmnet}`パッケージの公式の解説、無料、英語）
+    - `glmnet()`・`cv.glmnet()`の使い方や、`plot()`で描かれる図（解のパス、交差検証の誤差）の見方が説明されている。
 
 
 # （おまけ）Pythonで同様の作業を行う場合

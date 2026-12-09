@@ -616,3 +616,15 @@ var filterRegex = new RegExp('/' + window.location.host + '/');
 - 追加の修正（提案1・2）:
   1. リッジ回帰の`cv.glmnet()`のλの候補を`seq(0.000001, 0.001, length.out = 200)`（λで等間隔。対数軸では右端に密集）から`seq(-14, -7, 0.1) |> exp()`（対数で等間隔、ほぼ同じ範囲）に変更。`lambda.min`はほぼ同じ（log λ ≈ -11.1）で、係数の推定値が少し変わり、テストRMSEは0.117→0.116（本文はインラインなので自動で更新。エラスティックネットの節の比較の文も同様）。
   2. `plot()`の図の上の数字（0でない係数の数）の説明を追加（リッジ回帰ではすべて9、lassoではλが大きくなるにつれて減る）。
+
+## 2026-12-09: 11_Ridge_Lasso.qmdの図の解像度と表示サイズを上げた
+
+- ユーザーの要望（図の解像度が低い、もう少し大きく）により、隠しのsetupチャンクに`knitr::opts_chunk$set(dpi = 120, fig.retina = 2)`を追加。
+- 仕組み: `fig.retina = 2`で画像は2倍の解像度（dpi 240相当）で作られ、`<img width="...">`で表示の幅は`fig.width × dpi`ピクセルになる（Quartoのknitrでも有効なことを確認）。dpiを96（既定）→120にしたので、どの図も文字を含めて1.25倍の大きさで表示される（例: 6×4インチの図は576px→720px、画像は1440×960px）。幅の広い図（9インチ）は本文の幅（1440pxの画面で808px）に合わせて縮小される。
+- htmlのサイズは約2.2MB→3.5MB。
+
+## 2026-12-09: 11_Ridge_Lasso.qmdの参考文献に追加
+
+- ISLRの項のPython版（ISLP）にSpringerのページへのリンクと、演習用のPythonパッケージISLP（https://intro-stat-learning.github.io/ISLP/）へのリンクを追加。
+- `{glmnet}`の公式の解説「An Introduction to `glmnet`」（Hastie, Qian and Tay、https://glmnet.stanford.edu/articles/glmnet.html）を追加。
+- 既存のリンク7本はすべて有効なことを確認（朝倉書店は新しいURLへ転送される）。
