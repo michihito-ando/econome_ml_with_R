@@ -628,3 +628,7 @@ var filterRegex = new RegExp('/' + window.location.host + '/');
 - ISLRの項のPython版（ISLP）にSpringerのページへのリンクと、演習用のPythonパッケージISLP（https://intro-stat-learning.github.io/ISLP/）へのリンクを追加。
 - `{glmnet}`の公式の解説「An Introduction to `glmnet`」（Hastie, Qian and Tay、https://glmnet.stanford.edu/articles/glmnet.html）を追加。
 - 既存のリンク7本はすべて有効なことを確認（朝倉書店は新しいURLへ転送される）。
+
+## 2026-12-09: 11_Ridge_Lasso.qmdの参考文献の入れ替え
+
+- 岩波データサイエンス Vol.5（2017年、ムック）を外し、鈴木讓（2020）『スパース推定100問 with R』（共立出版、https://www.kyoritsu-pub.co.jp/book/b10003282.html）に入れ替え（ユーザーの選択）。Python版（2021年、https://www.kyoritsu-pub.co.jp/book/b10003298.html）にも言及。川野ほか（2018）は日本語の定番書として残した。
