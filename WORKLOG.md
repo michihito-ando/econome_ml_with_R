@@ -632,3 +632,10 @@ var filterRegex = new RegExp('/' + window.location.host + '/');
 ## 2026-12-09: 11_Ridge_Lasso.qmdの参考文献の入れ替え
 
 - 岩波データサイエンス Vol.5（2017年、ムック）を外し、鈴木讓（2020）『スパース推定100問 with R』（共立出版、https://www.kyoritsu-pub.co.jp/book/b10003282.html）に入れ替え（ユーザーの選択）。Python版（2021年、https://www.kyoritsu-pub.co.jp/book/b10003298.html）にも言及。川野ほか（2018）は日本語の定番書として残した。
+
+## 2026-12-10: lassoの表記を小文字にそろえた
+
+- ユーザーの判断: 英語の定番の文献（Tibshirani 1996、ISLR、ESL、glmnetの解説）に合わせて「lasso」は小文字のまま（「Lasso」にはしない）。CLAUDE.mdの表記の規約に追記。
+- `docs/index.html`の第11回のリンクの文字「機械学習２：リッジ回帰・Lasso」→「機械学習２：リッジ回帰・lasso」（ほかの回と同じ全角数字・「・」の書き方は保った）。
+- 11_Ridge_Lasso.qmdの本文には大文字の「Lasso」は残っていなかった。残っているのは英語の書名、Pythonの`Lasso`・`LassoCV`、表の列名・凡例のラベル（`OLS`・`Ridge`・`Lasso`）で、これらはそのまま。
+- 第12回のRmdの「LASSO」（761行目）は、qmdに移行するときに小文字にする。
